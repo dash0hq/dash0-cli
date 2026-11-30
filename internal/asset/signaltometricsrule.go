@@ -166,6 +166,7 @@ func ImportSignalToMetricsRule(ctx context.Context, apiClient dash0api.Client, r
 func PlanSignalToMetricsRule(ctx context.Context, apiClient dash0api.Client, rule *dash0api.SignalToMetricsDefinition, dataset *string) (ImportPlan, error) {
 	identity := SignalToMetricsRuleIdentity(rule, dataset)
 	dash0api.StripSignalToMetricsServerFields(rule)
+	ClearUpdateOrigin(rule)
 	get := func(ctx context.Context, key string) (*dash0api.SignalToMetricsDefinition, error) {
 		return apiClient.GetSignalToMetrics(ctx, key, dataset)
 	}

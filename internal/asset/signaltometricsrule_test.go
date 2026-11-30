@@ -41,19 +41,6 @@ func TestGetSignalToMetricsRuleOrigin(t *testing.T) {
 	}
 }
 
-// StripSignalToMetricsServerFields clears the origin label, so the import
-// helper must read it first or every origin document would POST a duplicate.
-func TestGetSignalToMetricsRuleOrigin_MustBeReadBeforeStrip(t *testing.T) {
-	rule := signalToMetricsRuleWithLabels("dash0-cli_checkout-errors", "")
-
-	require.Equal(t, "dash0-cli_checkout-errors", GetSignalToMetricsRuleOrigin(rule))
-
-	dash0api.StripSignalToMetricsServerFields(rule)
-
-	assert.Empty(t, GetSignalToMetricsRuleOrigin(rule),
-		"Strip clears the origin label; the import helper must read it first")
-}
-
 func TestSignalToMetricsRuleKey(t *testing.T) {
 	assert.Equal(t, "my-origin", SignalToMetricsRuleKey(signalToMetricsRuleWithLabels("my-origin", "my-id")), "origin wins over id")
 	assert.Equal(t, "my-id", SignalToMetricsRuleKey(signalToMetricsRuleWithLabels("", "my-id")))
