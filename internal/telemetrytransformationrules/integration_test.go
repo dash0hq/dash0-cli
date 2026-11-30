@@ -109,9 +109,10 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 	t.Setenv("DASH0_MAX_RETRIES", "0")
 	for _, tc := range []struct {
 		name, command               string
-		omitExamples, stale, dryRun bool
+		omitExamples, stale, dryRun, keepToken bool
 	}{
 		{name: "create from stdin writes at the origin", command: "create"},
+		{name: "create drops an exported updated-at", command: "create", keepToken: true},
 		{name: "replacement preserves examples", command: "update"},
 		{name: "replacement omission deletes examples", command: "update", omitExamples: true},
 		{name: "stale token is not refreshed", command: "update", stale: true},
@@ -128,7 +129,7 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 			if tc.omitExamples {
 				rule.Spec.Examples = nil
 			}
-			if !tc.stale {
+			if !tc.stale && !tc.keepToken {
 				rule.Metadata.Annotations.Dash0ComupdatedAt = nil
 			}
 			path := inputFile(t, rule)
@@ -186,8 +187,13 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 				if tc.command == "update" {
 					require.NotNil(t, sent.Metadata.Annotations)
 					assert.Equal(t, fixtureRule(t).Metadata.Annotations.Dash0ComupdatedAt, sent.Metadata.Annotations.Dash0ComupdatedAt)
-				} else if sent.Metadata.Annotations != nil {
-					assert.Nil(t, sent.Metadata.Annotations.Dash0ComupdatedAt, "a create never sends updated-at")
+				} else {
+					if tc.keepToken {
+						require.NotNil(t, rule.Metadata.Annotations.Dash0ComupdatedAt, "the input carries a token")
+					}
+					if sent.Metadata.Annotations != nil {
+						assert.Nil(t, sent.Metadata.Annotations.Dash0ComupdatedAt, "a create never sends updated-at")
+					}
 				}
 			}
 		})

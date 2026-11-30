@@ -22,8 +22,7 @@ All asset commands (`dashboards`, `check-rules`, `views`, `synthetic-checks`, `s
 | `delete`   | `remove` | Delete an asset by ID                |
 
 For telemetry transformation rules, `get` and `delete` accept an origin or ID, and `update [origin-or-id] -f <file>` reads the body's origin, then ID, when the positional argument is absent.
-`create` is always POST-only and rejects duplicate origins; `update` requires an existing rule and never creates one.
-`apply` supports the same document format but reconciles by origin or ID, rather than sharing `create`'s POST-only behavior.
+`create` and `apply` follow the routing rule and write by PUT, so a second `create` of the same file updates the rule instead of failing; `update` requires an existing rule and never creates one.
 The kind is `Dash0TelemetryTransformationRule`, with no `apiVersion` field in the current model.
 
 ### Idempotent `delete --force`

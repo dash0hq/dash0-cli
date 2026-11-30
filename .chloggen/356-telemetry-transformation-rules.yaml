@@ -9,7 +9,7 @@ issues: [356]
 subtext: |
   `apply` accepts `Dash0TelemetryTransformationRule` documents. `create` and `apply` follow the routing rule: id first, then origin, never POST, and a create at the origin of a deleted rule restores it.
   `update` replaces an existing rule and never creates an unknown target.
-  Named transformations and statements retain their order. Updates preserve explicit concurrency tokens and reject stale versions.
+  Named transformations and statements retain their order. `update -f` keeps an explicit concurrency token and rejects a stale version; `create` and `apply` send the stored one, so an exported file applies again.
   Export complete rules with `get`: list omits stored examples, and omitting examples from a replacement removes them.
 
 change_logs: []

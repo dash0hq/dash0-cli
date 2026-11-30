@@ -184,9 +184,10 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 	require.Len(t, stored, 2)
 	assert.Equal(t, id, dash0api.GetTelemetryTransformationRuleID(stored[firstOrigin]), "a missed read updates the same rule")
 	first.Metadata.Annotations = &dash0api.TelemetryTransformationRuleAnnotations{Dash0ComupdatedAt: &originalVersion}
+	slices.Reverse(first.Spec.Transformations)
 	_, err = run()
-	require.ErrorContains(t, err, "superseded_version")
-	assert.Contains(t, err.Error(), "trace-apply")
+	require.NoError(t, err, "an exported file with an old updated-at applies again")
+	assert.Equal(t, first.Spec.Transformations[0].Name, stored[firstOrigin].Spec.Transformations[0].Name)
 	assert.Equal(t, id, dash0api.GetTelemetryTransformationRuleID(stored[firstOrigin]))
 }
 

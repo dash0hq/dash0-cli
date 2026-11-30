@@ -38,7 +38,7 @@
 - `/internal/teams`: The `teams` command group — `teams list`, `teams get`, `teams create`, `teams update`, `teams delete`, `teams add-members`, `teams remove-members` (experimental, org-wide, no dataset)
 - `/internal/telemetrytransformationrules`: The dataset-scoped `telemetry-transformation-rules` command group, with the five standard CRUD subcommands and no short top-level alias.
   It uses shared asset flags and delegates parsing and write preparation to `internal/asset/telemetrytransformationrule.go`.
-  The shared import helper implements `apply` reconciliation; the CRUD commands keep POST-only create separate from update's full-rule GET and replacement PUT.
+  The shared import helper implements the routing rule for `create` and `apply`; `update` reads the full rule, then sends a replacement PUT.
   List omits examples; single-rule GET includes them.
 - `/internal/testutil`: Test helpers — mock HTTP server, fixture constants
 - `/internal/timeseriesaggregations`: The `time-series-aggregations` command group (alias `tsa`), holding the five standard CRUD subcommands. Dataset-scoped, admin-role-only, and routed by `dash0.com/id`, then `dash0.com/origin`, like dashboards. The shared import helper lives in `internal/asset/timeseriesaggregation.go`

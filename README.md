@@ -525,7 +525,7 @@ Export each rule with `get` to keep its examples:
 dash0 telemetry-transformation-rules get <origin-or-id> -o yaml > transformation-rule.yaml
 ```
 
-`create -f` always POSTs and rejects duplicate origins; it never implicitly upserts.
+`create -f` follows the routing rule, as `apply` does, so creating the same file again updates the rule.
 `update [origin-or-id] -f` replaces an existing rule and fails if it does not exist.
 Omitting `spec.examples` from a replacement removes stored examples.
 

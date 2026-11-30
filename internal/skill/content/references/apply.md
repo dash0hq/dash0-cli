@@ -118,7 +118,8 @@ Every write requires the organization admin role, and a write that turns samplin
 
 `Dash0TelemetryTransformationRule` documents use the dataset-scoped telemetry transformation rules endpoint.
 They follow the [routing rule](#routing-rule), and support multi-document files, `--dry-run`, and `--since`.
-An update keeps an explicit `metadata.annotations["dash0.com/updated-at"]`, and otherwise sends the stored one, so a rule changed since the read fails with `superseded_version` instead of being overwritten.
+An update sends the stored `metadata.annotations["dash0.com/updated-at"]` and ignores the file's, so a file exported with `get` can be applied again after the rule changed.
+Use `update -f` with an explicit token to fail with `superseded_version` when the rule changed since the export.
 A create never sends `dash0.com/updated-at`.
 The GET does not return deleted rules or rules in another dataset, so both are written as a create: the PUT restores a deleted rule at its origin, and fails with a conflict for an origin that belongs to another dataset.
 

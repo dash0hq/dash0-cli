@@ -19,10 +19,6 @@ if [ -z "$DATASET" ]; then
   DATASET=$("$DASH0" config show -o json | jq -r '.dataset.value // "default"')
 fi
 if ! PROBE=$("$DASH0" telemetry-transformation-rules list --dataset "$DATASET" -o json 2>&1); then
-  if echo "$PROBE" | grep -qE '\(status: 403[,)]'; then
-    echo "=== SKIP: telemetry transformation rules require admin write permissions (403) ==="
-    exit 77
-  fi
   echo "FAIL: could not list telemetry transformation rules:"
   echo "$PROBE"
   exit 1

@@ -30,13 +30,8 @@ if [ "${#LOCAL_TESTS[@]}" -gt 0 ]; then
     if bash "$script"; then
       PASSED=$((PASSED + 1))
     else
-      status=$?
-      if [ "$status" -eq 77 ]; then
-        SKIPPED=$((SKIPPED + 1))
-      else
-        FAILED=$((FAILED + 1))
-        FAILURES+=("$name")
-      fi
+      FAILED=$((FAILED + 1))
+      FAILURES+=("$name")
     fi
     echo
   done
@@ -126,7 +121,7 @@ if [ -n "${DASH0_OTLP_URL:-}" ] || [ -n "$OTLP_URL_FROM_PROFILE" ]; then
 else
   echo "Note: DASH0_OTLP_URL is not configured; skipping OTLP round-trip tests."
   echo
-  SKIPPED=$((SKIPPED + ${#OTLP_TESTS[@]}))
+  SKIPPED=${#OTLP_TESTS[@]}
 fi
 
 for script in "${TESTS[@]}"; do
@@ -138,13 +133,8 @@ for script in "${TESTS[@]}"; do
   if bash "$script"; then
     PASSED=$((PASSED + 1))
   else
-    status=$?
-    if [ "$status" -eq 77 ]; then
-      SKIPPED=$((SKIPPED + 1))
-    else
-      FAILED=$((FAILED + 1))
-      FAILURES+=("$name")
-    fi
+    FAILED=$((FAILED + 1))
+    FAILURES+=("$name")
   fi
   echo
 done

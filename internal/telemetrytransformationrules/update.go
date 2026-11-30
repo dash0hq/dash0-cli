@@ -56,7 +56,7 @@ otherwise the preflight GET supplies it. Stale versions fail instead of overwrit
 			if err != nil {
 				return client.HandleAPIError(err, ectx)
 			}
-			asset.PrepareTelemetryTransformationRule(rule, before, dataset)
+			asset.PrepareTelemetryTransformationRuleUpdate(rule, before, dataset)
 			if flags.DryRun {
 				return asset.PrintDiff(os.Stdout, displayKind, dash0api.GetTelemetryTransformationRuleName(rule), before, rule)
 			}

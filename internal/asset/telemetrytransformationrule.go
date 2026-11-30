@@ -140,9 +140,21 @@ func TelemetryTransformationRuleIdentity(rule *dash0api.TelemetryTransformationR
 	return identityOf("telemetrytransformationrule", rule.Metadata.Name, dataset, rule)
 }
 
-// PrepareTelemetryTransformationRule turns rule into the body of a PUT. The path
-// carries the id or origin, so the body carries neither.
+// PrepareTelemetryTransformationRule turns rule into the body of a PUT for
+// create and apply. The path carries the id or origin, so the body carries
+// neither. An update sends the stored updated-at, so an exported file can be
+// applied again after the server moved the token forward.
 func PrepareTelemetryTransformationRule(rule, stored *dash0api.TelemetryTransformationRuleDefinition, dataset *string) {
+	if rule.Metadata.Annotations != nil {
+		rule.Metadata.Annotations.Dash0ComupdatedAt = nil
+	}
+	PrepareTelemetryTransformationRuleUpdate(rule, stored, dataset)
+}
+
+// PrepareTelemetryTransformationRuleUpdate prepares the body for update -f. It
+// keeps an explicit updated-at, so a rule changed since its export fails with
+// superseded_version instead of being overwritten.
+func PrepareTelemetryTransformationRuleUpdate(rule, stored *dash0api.TelemetryTransformationRuleDefinition, dataset *string) {
 	dash0api.StripTelemetryTransformationRuleServerFields(rule)
 	dash0api.ClearTelemetryTransformationRuleID(rule)
 	if rule.Metadata.Labels != nil {
@@ -160,7 +172,6 @@ func PrepareTelemetryTransformationRule(rule, stored *dash0api.TelemetryTransfor
 		if rule.Metadata.Annotations == nil {
 			rule.Metadata.Annotations = &dash0api.TelemetryTransformationRuleAnnotations{}
 		}
-		// An exported token must remain stale rather than silently authorizing a newer version.
 		if rule.Metadata.Annotations.Dash0ComupdatedAt == nil {
 			rule.Metadata.Annotations.Dash0ComupdatedAt = stored.Metadata.Annotations.Dash0ComupdatedAt
 		}
