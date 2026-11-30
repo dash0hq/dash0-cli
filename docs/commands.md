@@ -680,9 +680,6 @@ $ dash0 dashboards create -f dashboard.yaml
 Dashboard "My Dashboard" restored
 ```
 
-Telemetry transformation rules are an exception: `create` always POSTs and rejects duplicate origins.
-Use `apply` to reconcile or restore a rule by origin.
-
 Aliases: `add`
 
 ### `update`
@@ -819,7 +816,7 @@ Aliases: `remove`
 | Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
 | Signal-to-metrics rules | `dash0 signal-to-metrics-rules <subcommand>` (alias `s2m`) | Dataset-scoped. `kind: Dash0SignalToMetrics`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Also has `test`, which counts the signals a rule matches without creating it; see [Signal-to-metrics rules](#signal-to-metrics-rules) |
 | Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
-| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `create` is POST-only; `update` replaces an existing rule; `apply` reconciles by origin, then ID. List output omits stored examples |
+| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
 | Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
 | AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
 | Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
@@ -832,7 +829,7 @@ When the identifier is present, both `create` and `apply` perform an **upsert** 
 
 #### Routing rule
 
-Every kind follows one routing rule in `create` and `apply`: dashboards, ephemeral dashboards, PersesDashboards, check rules, PrometheusRules (alerting and recording rules), synthetic checks, views, spam filters, time series aggregations, notification channels, teams, SLOs, evals, signal-to-metrics rules, sampling rules, Agent0 skills, and datasets.
+Every kind follows one routing rule in `create` and `apply`: dashboards, ephemeral dashboards, PersesDashboards, check rules, PrometheusRules (alerting and recording rules), synthetic checks, views, spam filters, time series aggregations, notification channels, teams, SLOs, evals, signal-to-metrics rules, sampling rules, telemetry transformation rules, Agent0 skills, and datasets.
 AWS metric scrape configs have their own rule, described below.
 
 1. When the document has a `dash0.com/id`, the CLI reads the asset by that id, and updates it at the id when it exists.
@@ -893,8 +890,6 @@ Datasets and AWS metric scrape configs always have an id, so their inferred orig
   The CLI reads the config at that id, and an integration that is not found fails, because the CLI cannot create one.
   The first config of an integration, and the first after `aws-metric-scrape-configs delete`, is the create, so it sends the origin.
   Dash0 ignores the origin on later writes.
-Telemetry transformation rules differ: `create` always POSTs, while `apply` GETs first and chooses POST or replacement PUT as described [below](#telemetry-transformation-rules).
-It also makes `create` idempotent for kinds that support upsert, but not for telemetry transformation rules.
 
 If the CLI reports an invalid API response after a create or update, the server may already have applied the write.
 Check the asset in Dash0 before retrying.
@@ -929,10 +924,9 @@ The identifier field location varies by asset kind:
 | `Dash0AwsMetricScrapeConfig` | `metadata.labels["dash0.com/id"]` (the AWS integration's id) | Organization-level. Does not follow the [routing rule](#routing-rule): every AWS integration has exactly one scrape config, so the integration id is required, and an unknown integration fails. `apply` always replaces the whole config (PUT). The first config of an integration sends `dash0.com/origin`, or the origin inferred from the integration id; later writes do not |
 | `Dash0Skill` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level Agent0 custom skill. Follows the [routing rule](#routing-rule). The inferred origin comes from the skill name in the `SKILL.md` frontmatter, not from `metadata.name`. Use a `dash0-cli_` prefix in an explicit origin so Dash0 shows the skill as managed by the CLI. The skill name is unique per organization, so a skill that an earlier CLI version created by POST, at a server-assigned origin, makes the next apply fail with a name collision. Delete that skill, or set its origin in the document, to manage it with `apply` |
 | `Dash0Team` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule). An exported SSO/SCIM team keeps its `dash0.com/id`, so it updates at the id even though the teams endpoint cannot resolve its `saml://...` origin. `spec.members` accepts email addresses or internal member ids interchangeably |
-| `Dash0TelemetryTransformationRule` | `metadata.labels["dash0.com/origin"]`, then `metadata.labels["dash0.com/id"]` | Origin is client-set and immutable; ID is server-assigned. `create` always POSTs and rejects a duplicate origin. `apply` GETs by origin or ID, PUTs on a hit, and POSTs on 404 only with an origin; an unknown ID-only document fails. With neither label, it POSTs. Pin a fixed, unique origin for repeat apply |
+| `Dash0TelemetryTransformationRule` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the [routing rule](#routing-rule). IDs are server-assigned, so a hand-written document pins `dash0.com/origin` or relies on the inferred one. A PUT to the origin of a deleted rule restores it. The body never carries the origin or the id, because the path carries them |
 
 The `dash0.com/id` label identifies an asset and is distinct from `dash0.com/origin`, which records the system of record (`dash0-cli`, `terraform`, `ui`, `operator`) and is the external identifier for some kinds.
-For telemetry transformation rules, `dash0.com/id` is server-assigned, while a fixed, unique `dash0.com/origin` makes repeat apply idempotent.
 Which of the two is the upsert key depends on the asset kind, and the split is not an exception list — it follows the shape of the underlying API.
 
 For the kinds that follow the [routing rule](#routing-rule), `dash0.com/origin` is the key a create writes by, in the request path (for example `PUT /api/slos/{origin}`).
@@ -1169,8 +1163,10 @@ Export one complete rule, including its examples:
 dash0 telemetry-transformation-rules get dash0-cli_synthetic-log-normalization --dataset default -o yaml > transformation-rule.yaml
 ```
 
-`create` always POSTs a new rule and never implicitly upserts, even when the file has an origin.
-A duplicate origin returns a conflict instead of replacing the existing rule.
+`create` follows the [routing rule](#routing-rule), as `apply` does: it updates the rule at `dash0.com/id` when that exists, and otherwise writes by `dash0.com/origin` or the inferred origin.
+So a second `create` of the same file updates the rule instead of creating a duplicate.
+A rule is never created by POST.
+A create at the origin of a deleted rule restores it with its id.
 Use `-f -` for stdin; `--dry-run` validates without writing.
 
 ```bash
@@ -1178,10 +1174,10 @@ dash0 telemetry-transformation-rules create -f transformation-rule.yaml --dry-ru
 ```
 
 `update` replaces an existing rule, not a patch and not a create.
-If the positional argument is absent, the file's `metadata.labels["dash0.com/origin"]` wins, with `dash0.com/id` as the fallback.
+If the positional argument is absent, the target is the file's `dash0.com/id`, or its `dash0.com/origin` when the id is not found, as for `apply`.
 The CLI rejects path/body identifier mismatches rather than writing to a different rule.
 It GETs the full rule before replacement PUT; an unknown rule returns 404 and never falls back to create.
-GET does not return tombstones, so use `apply` by origin, not `update`, to restore a deleted rule.
+GET does not return deleted rules, so use `create` or `apply`, not `update`, to restore a deleted rule.
 
 ```bash
 dash0 telemetry-transformation-rules update -f transformation-rule.yaml
@@ -1342,17 +1338,10 @@ The GET honors `--dataset`, so a rule stored in another dataset fails it with an
 Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see [Sampling rules](#sampling-rules).
 
 `Dash0TelemetryTransformationRule` documents use the dataset-scoped telemetry transformation rules endpoint.
-They support multi-document files, `--dry-run`, and `--since` deletion by origin, falling back to ID.
-Use a fixed, unique `metadata.labels["dash0.com/origin"]` for repeat apply; it takes precedence over `dash0.com/id`.
-
-The reconciliation sequence differs from unconditional PUT upserts:
-
-- With an origin or ID, GET the full rule first; on a hit, replacement PUT preserves the explicit updated-at token, or uses the preflight token if the document has none.
-- On GET 404 with an origin, POST the new rule.
-  Only an explicit POST 409 triggers another GET: PUT the active rule with the same token rules if found, or PUT by origin to revive its tombstone if that GET still returns 404.
-- On GET 404 with only an ID, fail instead of creating a duplicate.
-  Other GET or POST failures surface as errors, not create-or-update fallbacks.
-- With neither origin nor ID, use plain POST; repeated applies can create duplicates.
+They follow the [routing rule](#routing-rule), and support multi-document files, `--dry-run`, and `--since`.
+An update keeps an explicit `metadata.annotations["dash0.com/updated-at"]`, and otherwise sends the stored one, so a rule changed since the read fails with `superseded_version` instead of being overwritten.
+A create never sends `dash0.com/updated-at`.
+The GET does not return deleted rules or rules in another dataset, so both are written as a create: the PUT restores a deleted rule at its origin, and fails with a conflict for an origin that belongs to another dataset.
 
 Every replacement includes exactly the document's examples; missing `spec.examples` removes stored examples.
 Use single-rule `get` exports when examples must survive, not `list` exports.
@@ -2289,7 +2278,7 @@ spec:
 ```
 
 This rule stays disabled until `spec.enabled` is explicitly set to `true`.
-The fixed origin makes `apply` repeatable, while `create` remains POST-only and rejects a duplicate origin.
+The fixed origin makes `create` and `apply` update the same rule on every run.
 Export with `get` to keep the nested example; a replacement without `spec.examples` deletes it.
 See [Telemetry transformation rules](#telemetry-transformation-rules) for signal/context combinations, priorities, conditions, and concurrency tokens.
 

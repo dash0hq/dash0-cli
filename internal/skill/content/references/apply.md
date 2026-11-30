@@ -117,17 +117,10 @@ The GET honors `--dataset`, so a rule stored in another dataset fails it with an
 Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see [Sampling rules](#sampling-rules).
 
 `Dash0TelemetryTransformationRule` documents use the dataset-scoped telemetry transformation rules endpoint.
-They support multi-document files, `--dry-run`, and `--since` deletion by origin, falling back to ID.
-Use a fixed, unique `metadata.labels["dash0.com/origin"]` for repeat apply; it takes precedence over `dash0.com/id`.
-
-The reconciliation sequence differs from unconditional PUT upserts:
-
-- With an origin or ID, GET the full rule first; on a hit, replacement PUT preserves the explicit updated-at token, or uses the preflight token if the document has none.
-- On GET 404 with an origin, POST the new rule.
-  Only an explicit POST 409 triggers another GET: PUT the active rule with the same token rules if found, or PUT by origin to revive its tombstone if that GET still returns 404.
-- On GET 404 with only an ID, fail instead of creating a duplicate.
-  Other GET or POST failures surface as errors, not create-or-update fallbacks.
-- With neither origin nor ID, use plain POST; repeated applies can create duplicates.
+They follow the [routing rule](#routing-rule), and support multi-document files, `--dry-run`, and `--since`.
+An update keeps an explicit `metadata.annotations["dash0.com/updated-at"]`, and otherwise sends the stored one, so a rule changed since the read fails with `superseded_version` instead of being overwritten.
+A create never sends `dash0.com/updated-at`.
+The GET does not return deleted rules or rules in another dataset, so both are written as a create: the PUT restores a deleted rule at its origin, and fails with a conflict for an origin that belongs to another dataset.
 
 Every replacement includes exactly the document's examples; missing `spec.examples` removes stored examples.
 Use single-rule `get` exports when examples must survive, not `list` exports.

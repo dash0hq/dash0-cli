@@ -536,7 +536,7 @@ dash0 apply -f transformation-rule.yaml --dry-run
 ```
 
 The current `Dash0TelemetryTransformationRule` model has no `apiVersion` field and uses ordered, named `spec.transformations`, each with `name` and `statements`.
-See the [full reference](docs/commands.md#telemetry-transformation-rules) for concurrency tokens, reconciliation, and a disabled synthetic logs example with 2 transformations and a nested OTLP example.
+See the [full reference](docs/commands.md#telemetry-transformation-rules) for concurrency tokens, the routing rule, and a disabled synthetic logs example with 2 transformations and a nested OTLP example.
 
 ### Logging
 

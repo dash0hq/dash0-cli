@@ -18,7 +18,7 @@
 | Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
 | Signal-to-metrics rules | `dash0 signal-to-metrics-rules <subcommand>` (alias `s2m`) | Dataset-scoped. `kind: Dash0SignalToMetrics`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Also has `test`, which counts the signals a rule matches without creating it; see [Signal-to-metrics rules](#signal-to-metrics-rules) |
 | Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
-| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `create` is POST-only; `update` replaces an existing rule; `apply` reconciles by origin, then ID. List output omits stored examples |
+| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
 | Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
 | AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
 | Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
@@ -55,8 +55,10 @@ Export one complete rule, including its examples:
 dash0 telemetry-transformation-rules get dash0-cli_synthetic-log-normalization --dataset default -o yaml > transformation-rule.yaml
 ```
 
-`create` always POSTs a new rule and never implicitly upserts, even when the file has an origin.
-A duplicate origin returns a conflict instead of replacing the existing rule.
+`create` follows the [routing rule](#routing-rule), as `apply` does: it updates the rule at `dash0.com/id` when that exists, and otherwise writes by `dash0.com/origin` or the inferred origin.
+So a second `create` of the same file updates the rule instead of creating a duplicate.
+A rule is never created by POST.
+A create at the origin of a deleted rule restores it with its id.
 Use `-f -` for stdin; `--dry-run` validates without writing.
 
 ```bash
@@ -64,10 +66,10 @@ dash0 telemetry-transformation-rules create -f transformation-rule.yaml --dry-ru
 ```
 
 `update` replaces an existing rule, not a patch and not a create.
-If the positional argument is absent, the file's `metadata.labels["dash0.com/origin"]` wins, with `dash0.com/id` as the fallback.
+If the positional argument is absent, the target is the file's `dash0.com/id`, or its `dash0.com/origin` when the id is not found, as for `apply`.
 The CLI rejects path/body identifier mismatches rather than writing to a different rule.
 It GETs the full rule before replacement PUT; an unknown rule returns 404 and never falls back to create.
-GET does not return tombstones, so use `apply` by origin, not `update`, to restore a deleted rule.
+GET does not return deleted rules, so use `create` or `apply`, not `update`, to restore a deleted rule.
 
 ```bash
 dash0 telemetry-transformation-rules update -f transformation-rule.yaml
