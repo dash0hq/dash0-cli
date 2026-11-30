@@ -42,6 +42,17 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 	deleted := map[string]bool{}
 	hideOnce := ""
 	version := 0
+	lookup := func(key string) string {
+		if stored[key] != nil {
+			return key
+		}
+		for origin, rule := range stored {
+			if dash0api.GetTelemetryTransformationRuleID(rule) == key {
+				return origin
+			}
+		}
+		return ""
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -49,16 +60,20 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 		assert.NoError(t, testutil.RequireHeaders(r))
 		assert.Equal(t, "production", r.URL.Query().Get("dataset"))
 		key := strings.TrimPrefix(r.URL.Path, transformationAPIPath+"/")
+		origin := lookup(key)
+		notFound := func() {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+		}
 		switch r.Method {
 		case http.MethodGet:
-			if stored[key] == nil || deleted[key] || hideOnce == key {
+			if origin == "" || deleted[origin] || hideOnce == key {
 				hideOnce = ""
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+				notFound()
 				return
 			}
-			_ = json.NewEncoder(w).Encode(stored[key])
-		case http.MethodPost, http.MethodPut:
+			_ = json.NewEncoder(w).Encode(stored[origin])
+		case http.MethodPut:
 			var incoming dash0api.TelemetryTransformationRuleDefinition
 			if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 				t.Error(err)
@@ -66,33 +81,34 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 				return
 			}
 			assert.Equal(t, "production", dash0api.GetTelemetryTransformationRuleDataset(&incoming))
-			if r.Method == http.MethodPost {
-				assert.Equal(t, transformationAPIPath, r.URL.Path)
-				key = asset.GetTelemetryTransformationRuleOrigin(&incoming)
-				if stored[key] != nil {
-					w.WriteHeader(http.StatusConflict)
-					_, _ = w.Write([]byte(`{"error":{"message":"origin exists"}}`))
+			assert.Empty(t, asset.GetTelemetryTransformationRuleOrigin(&incoming), "the path carries the origin")
+			assert.Empty(t, dash0api.GetTelemetryTransformationRuleID(&incoming), "the path carries the id")
+			token := incoming.Metadata.Annotations
+			if origin == "" {
+				if strings.HasPrefix(key, "rule-") || strings.HasPrefix(key, "ttr-") {
+					notFound()
 					return
 				}
+				if token != nil && token.Dash0ComupdatedAt != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"superseded_version"}}`))
+					return
+				}
+				origin = key
 				dash0api.SetTelemetryTransformationRuleID(&incoming, fmt.Sprintf("rule-%d", len(stored)+1))
 			} else {
-				if stored[key] == nil {
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
-					return
-				}
-				if incoming.Metadata.Annotations != nil && incoming.Metadata.Annotations.Dash0ComupdatedAt != nil &&
-					!incoming.Metadata.Annotations.Dash0ComupdatedAt.Equal(*stored[key].Metadata.Annotations.Dash0ComupdatedAt) {
+				if token != nil && token.Dash0ComupdatedAt != nil && !token.Dash0ComupdatedAt.Equal(*stored[origin].Metadata.Annotations.Dash0ComupdatedAt) {
 					w.WriteHeader(http.StatusBadRequest)
 					_, _ = w.Write([]byte(`{"error":{"message":"superseded_version","traceId":"trace-apply"}}`))
 					return
 				}
-				dash0api.SetTelemetryTransformationRuleID(&incoming, dash0api.GetTelemetryTransformationRuleID(stored[key]))
+				dash0api.SetTelemetryTransformationRuleID(&incoming, dash0api.GetTelemetryTransformationRuleID(stored[origin]))
 			}
 			version++
 			updated := time.Date(2026, 10, 27, 14, 3, 8, version, time.UTC)
 			incoming.Metadata.Annotations = &dash0api.TelemetryTransformationRuleAnnotations{Dash0ComupdatedAt: &updated}
-			stored[key], deleted[key] = &incoming, false
+			incoming.Metadata.Labels.Dash0Comorigin = &origin
+			stored[origin], deleted[origin] = &incoming, false
 			_ = json.NewEncoder(w).Encode(incoming)
 		default:
 			t.Errorf("unexpected method %s", r.Method)
@@ -105,6 +121,7 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 	firstOrigin, secondOrigin := "dash0-cli-normalize-logs", "dash0-cli-second"
 	second.Metadata.Name = "second"
 	second.Metadata.Labels.Dash0Comorigin = &secondOrigin
+	dash0api.ClearTelemetryTransformationRuleID(second)
 	path := filepath.Join(t.TempDir(), "rules.yaml")
 	run := func(extra ...string) (string, error) {
 		t.Helper()
@@ -129,7 +146,7 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 	assert.Empty(t, stored)
 	out, err = run()
 	require.NoError(t, err)
-	assert.Contains(t, out, "created")
+	assert.Equal(t, 2, strings.Count(out, "created"))
 	require.Len(t, stored, 2)
 	id := dash0api.GetTelemetryTransformationRuleID(stored[firstOrigin])
 	originalVersion := *stored[firstOrigin].Metadata.Annotations.Dash0ComupdatedAt
@@ -153,20 +170,19 @@ func TestApply_TelemetryTransformationRuleLifecycle(t *testing.T) {
 	mu.Lock()
 	deleted[firstOrigin] = true
 	mu.Unlock()
-	out, err = run()
+	_, err = run()
 	require.NoError(t, err)
-	assert.Contains(t, out, "restored")
 	assert.False(t, deleted[firstOrigin])
-	assert.Equal(t, id, dash0api.GetTelemetryTransformationRuleID(stored[firstOrigin]))
+	assert.Equal(t, id, dash0api.GetTelemetryTransformationRuleID(stored[firstOrigin]), "the PUT revives the deleted rule")
 	require.Len(t, stored, 2)
 
 	mu.Lock()
 	hideOnce = firstOrigin
 	mu.Unlock()
-	out, err = run()
+	_, err = run()
 	require.NoError(t, err)
-	assert.Equal(t, 2, strings.Count(out, "no changes"))
 	require.Len(t, stored, 2)
+	assert.Equal(t, id, dash0api.GetTelemetryTransformationRuleID(stored[firstOrigin]), "a missed read updates the same rule")
 	first.Metadata.Annotations = &dash0api.TelemetryTransformationRuleAnnotations{Dash0ComupdatedAt: &originalVersion}
 	_, err = run()
 	require.ErrorContains(t, err, "superseded_version")
@@ -188,30 +204,34 @@ func TestApply_TelemetryTransformationRuleValidationBeforeWrites(t *testing.T) {
 	assert.Empty(t, server.Requests())
 }
 
-func TestApply_TelemetryTransformationRuleCreateBoundaries(t *testing.T) {
+func TestApply_TelemetryTransformationRuleRoutes(t *testing.T) {
 	testutil.SetupTestEnv(t)
+	inferred := asset.InferKindOrigin("telemetrytransformationrule", "normalize-logs", new("production"))
 	for _, tc := range []struct {
 		name, lookup, wantError string
 		getStatus               int
-		loseResponse            bool
-		wantMethods             []string
+		wantRequests            []string
 	}{
-		{"unknown ID is not cloned", "id", "not found", http.StatusNotFound, false, []string{http.MethodGet}},
-		{"preflight denial does not write", "origin", "access denied", http.StatusForbidden, false, []string{http.MethodGet}},
-		{"no identifier creates once", "", "", 0, false, []string{http.MethodPost}},
-		{"lost create response is not replayed", "origin", "EOF", http.StatusNotFound, true, []string{http.MethodGet, http.MethodPost}},
+		{"unknown ID falls back to its origin", "both", "", http.StatusNotFound,
+			[]string{"GET ttr-123", "GET dash0-cli-normalize-logs", "PUT dash0-cli-normalize-logs"}},
+		{"ID only creates at the inferred origin", "id", "", http.StatusNotFound,
+			[]string{"GET ttr-123", "GET " + inferred, "PUT " + inferred}},
+		{"no identifier creates at the inferred origin", "", "", http.StatusNotFound,
+			[]string{"GET " + inferred, "PUT " + inferred}},
+		{"preflight denial does not write", "origin", "access denied", http.StatusForbidden,
+			[]string{"GET dash0-cli-normalize-logs"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule := transformationInput(t)
-			if tc.lookup != "origin" {
+			if tc.lookup != "origin" && tc.lookup != "both" {
 				rule.Metadata.Labels.Dash0Comorigin = nil
 			}
-			if tc.lookup != "id" {
+			if tc.lookup != "id" && tc.lookup != "both" {
 				dash0api.ClearTelemetryTransformationRuleID(rule)
 			}
-			var methods []string
+			var requests []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				methods = append(methods, r.Method)
+				requests = append(requests, r.Method+" "+strings.TrimPrefix(r.URL.Path, transformationAPIPath+"/"))
 				assert.Equal(t, "production", r.URL.Query().Get("dataset"))
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodGet {
@@ -219,16 +239,9 @@ func TestApply_TelemetryTransformationRuleCreateBoundaries(t *testing.T) {
 					_, _ = w.Write([]byte(`{"error":{"message":"lookup rejected"}}`))
 					return
 				}
-				assert.Equal(t, http.MethodPost, r.Method)
-				if tc.loseResponse {
-					conn, _, err := w.(http.Hijacker).Hijack()
-					if assert.NoError(t, err) {
-						_ = conn.Close()
-					}
-					return
-				}
-				dash0api.SetTelemetryTransformationRuleID(rule, "created-rule")
-				_ = json.NewEncoder(w).Encode(rule)
+				assert.Equal(t, http.MethodPut, r.Method)
+				created := transformationInput(t)
+				_ = json.NewEncoder(w).Encode(created)
 			}))
 			t.Cleanup(server.Close)
 			raw, err := json.Marshal(rule)
@@ -240,14 +253,13 @@ func TestApply_TelemetryTransformationRuleCreateBoundaries(t *testing.T) {
 			cmd.SetArgs([]string{"-f", path, "--api-url", server.URL, "--auth-token", testAuthToken, "--dataset", "production"})
 			var runErr error
 			out := testutil.CaptureStdout(t, func() { runErr = cmd.Execute() })
-			server.Close()
 			if tc.wantError != "" {
 				require.ErrorContains(t, runErr, tc.wantError)
 			} else {
 				require.NoError(t, runErr)
 				assert.Contains(t, out, "created")
 			}
-			assert.Equal(t, tc.wantMethods, methods)
+			assert.Equal(t, tc.wantRequests, requests)
 		})
 	}
 }
@@ -287,7 +299,10 @@ func TestApply_Since_TelemetryTransformationRule(t *testing.T) {
 		if dryRun {
 			assert.Empty(t, server.Requests())
 		} else {
-			require.Len(t, server.Requests(), 1)
+			requests := server.Requests()
+			require.Len(t, requests, 2)
+			assert.Equal(t, http.MethodGet+" "+transformationAPIPath+"/ttr-123", requests[0].Method+" "+requests[0].Path, "the id is read first")
+			assert.Equal(t, http.MethodDelete+" "+transformationAPIPath+"/dash0-cli-normalize-logs", requests[1].Method+" "+requests[1].Path, "an unknown id is deleted at its origin")
 			assert.Contains(t, out, "deleted")
 		}
 	}

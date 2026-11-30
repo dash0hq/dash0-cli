@@ -111,7 +111,7 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 		name, command               string
 		omitExamples, stale, dryRun bool
 	}{
-		{name: "POST create from stdin", command: "create"},
+		{name: "create from stdin writes at the origin", command: "create"},
 		{name: "replacement preserves examples", command: "update"},
 		{name: "replacement omission deletes examples", command: "update", omitExamples: true},
 		{name: "stale token is not refreshed", command: "update", stale: true},
@@ -119,7 +119,11 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := testutil.NewMockServer(t, testutil.FixturesDir())
-			server.On(http.MethodGet, apiPath+"/"+origin, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: fixture, Validator: requireRequest})
+			if tc.command == "create" {
+				server.On(http.MethodGet, apiPath+"/"+origin, testutil.MockResponse{StatusCode: http.StatusNotFound, Body: map[string]any{"error": map[string]any{"message": "not found"}}, Validator: requireRequest})
+			} else {
+				server.On(http.MethodGet, apiPath+"/"+origin, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: fixture, Validator: requireRequest})
+			}
 			rule := fixtureRule(t)
 			if tc.omitExamples {
 				rule.Spec.Examples = nil
@@ -129,9 +133,6 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 			}
 			path := inputFile(t, rule)
 			method, target := http.MethodPut, apiPath+"/"+origin
-			if tc.command == "create" {
-				method, target = http.MethodPost, apiPath
-			}
 			response := testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: fixture, Validator: requireRequest}
 			if tc.stale {
 				response.StatusCode = http.StatusBadRequest
@@ -161,17 +162,18 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 			}
 			if tc.dryRun {
 				assert.Contains(t, out, "-  examples:")
-				require.Len(t, server.Requests(), 1)
+				require.Len(t, server.Requests(), 2, "the unknown id, then the origin")
 			}
 			if tc.command == "create" {
 				assert.Contains(t, out, "created")
-				require.Len(t, server.Requests(), 1)
+				require.Len(t, server.Requests(), 3, "the unknown id, the unknown origin, then the PUT")
 			}
 			if !tc.dryRun {
 				var sent dash0api.TelemetryTransformationRuleDefinition
 				require.NoError(t, json.Unmarshal(server.LastRequest().Body, &sent))
 				assert.Empty(t, dash0api.GetTelemetryTransformationRuleID(&sent))
 				assert.Nil(t, sent.Metadata.Labels.Dash0Comsource)
+				assert.Empty(t, asset.GetTelemetryTransformationRuleOrigin(&sent), "the path carries the origin")
 				assert.Equal(t, "production", dash0api.GetTelemetryTransformationRuleDataset(&sent))
 				assert.Equal(t, fixtureRule(t).Spec.Transformations, sent.Spec.Transformations)
 				assert.Equal(t, fixtureRule(t).Spec.Conditions, sent.Spec.Conditions)
@@ -184,6 +186,8 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 				if tc.command == "update" {
 					require.NotNil(t, sent.Metadata.Annotations)
 					assert.Equal(t, fixtureRule(t).Metadata.Annotations.Dash0ComupdatedAt, sent.Metadata.Annotations.Dash0ComupdatedAt)
+				} else if sent.Metadata.Annotations != nil {
+					assert.Nil(t, sent.Metadata.Annotations.Dash0ComupdatedAt, "a create never sends updated-at")
 				}
 			}
 		})
@@ -199,13 +203,14 @@ func TestErrorsAndDelete(t *testing.T) {
 		method, path string
 		status       int
 		want         string
+		requests     int
 	}{
-		{"create conflict is not upsert", []string{"create"}, http.MethodPost, apiPath, http.StatusConflict, "conflicts"},
-		{"unknown update does not create", []string{"update"}, http.MethodGet, apiPath + "/" + origin, http.StatusNotFound, "not found"},
-		{"unauthorized", []string{"list"}, http.MethodGet, apiPath, http.StatusUnauthorized, "authentication failed"},
-		{"forbidden", []string{"get", origin}, http.MethodGet, apiPath + "/" + origin, http.StatusForbidden, "access denied"},
-		{"delete", []string{"delete", origin, "--force"}, http.MethodDelete, apiPath + "/" + origin, http.StatusOK, ""},
-		{"forced absent delete", []string{"remove", origin, "--force"}, http.MethodDelete, apiPath + "/" + origin, http.StatusNotFound, ""},
+		{"origin in another dataset conflicts", []string{"create"}, http.MethodPut, apiPath + "/" + origin, http.StatusConflict, "conflicts", 3},
+		{"unknown update does not create", []string{"update"}, http.MethodGet, apiPath + "/" + origin, http.StatusNotFound, "not found", 2},
+		{"unauthorized", []string{"list"}, http.MethodGet, apiPath, http.StatusUnauthorized, "authentication failed", 1},
+		{"forbidden", []string{"get", origin}, http.MethodGet, apiPath + "/" + origin, http.StatusForbidden, "access denied", 1},
+		{"delete", []string{"delete", origin, "--force"}, http.MethodDelete, apiPath + "/" + origin, http.StatusOK, "", 1},
+		{"forced absent delete", []string{"remove", origin, "--force"}, http.MethodDelete, apiPath + "/" + origin, http.StatusNotFound, "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := testutil.NewMockServer(t, testutil.FixturesDir())
@@ -222,7 +227,7 @@ func TestErrorsAndDelete(t *testing.T) {
 				assert.Contains(t, err.Error(), "fixture detail")
 				assert.Contains(t, err.Error(), "trace-errors")
 			}
-			require.Len(t, server.Requests(), 1)
+			require.Len(t, server.Requests(), tc.requests)
 		})
 	}
 	t.Run("mismatched update target fails before API", func(t *testing.T) {

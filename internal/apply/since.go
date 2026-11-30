@@ -231,7 +231,10 @@ func deleteAssetByKindAndIdentifier(ctx context.Context, apiClient dash0api.Clie
 			err = apiClient.DeleteSpamFilter(ctx, identifier, dataset)
 		}
 	case "telemetrytransformationrule":
-		err = apiClient.DeleteTelemetryTransformationRule(ctx, identifier, nil, dataset)
+		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
+		if err == nil && !softDeleted {
+			err = apiClient.DeleteTelemetryTransformationRule(ctx, identifier, nil, dataset)
+		}
 	case "notificationchannel":
 		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
 		if err == nil && !softDeleted {

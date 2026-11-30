@@ -15,7 +15,13 @@ func newCreateCmd() *cobra.Command {
 	var flags asset.FileInputFlags
 	cmd := &cobra.Command{
 		Use: "create -f <file>", Aliases: []string{"add"}, Short: "Create a telemetry transformation rule",
-		Long: "Create a rule from YAML or JSON. Use '-f -' for stdin.\nThis sends POST, not upsert: use apply to manage a rule by a fixed origin." + internal.CONFIG_HINT,
+		Long: `Create a rule from YAML or JSON. Use '-f -' for stdin.
+
+The CLI reads dash0.com/id first and updates the rule at the id when it
+exists. Otherwise it writes by dash0.com/origin, or by an origin it infers from
+the kind, metadata.name, and dataset, so repeated runs of the same file update
+the same rule instead of creating duplicates. A rule is never created by POST.
+A PUT to the origin of a deleted rule restores it.` + internal.CONFIG_HINT,
 		Example: `  # Create a rule
   dash0 telemetry-transformation-rules create -f rule.yaml --dataset production
 
@@ -43,12 +49,11 @@ func newCreateCmd() *cobra.Command {
 				return err
 			}
 			dataset := client.ResolveDataset(cmd.Context(), flags.Dataset)
-			asset.PrepareTelemetryTransformationRule(rule, nil, dataset)
-			created, err := apiClient.CreateTelemetryTransformationRule(cmd.Context(), rule, dataset)
+			result, err := asset.ImportTelemetryTransformationRule(cmd.Context(), apiClient, rule, dataset)
 			if err != nil {
 				return client.HandleAPIError(err, client.ErrorContext{AssetType: assetType, AssetName: dash0api.GetTelemetryTransformationRuleName(rule)})
 			}
-			fmt.Printf("%s %q created (id: %s)\n", displayKind, dash0api.GetTelemetryTransformationRuleName(created), dash0api.GetTelemetryTransformationRuleID(created))
+			fmt.Printf("%s %q %s (id: %s)\n", displayKind, result.Name, result.Action, result.ID)
 			return nil
 		},
 	}

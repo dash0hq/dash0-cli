@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
@@ -123,21 +124,39 @@ func transformationRequiredFields(data []byte, path string, names ...string) (ma
 }
 
 func GetTelemetryTransformationRuleOrigin(rule *dash0api.TelemetryTransformationRuleDefinition) string {
-	if rule.Metadata.Labels == nil || rule.Metadata.Labels.Dash0Comorigin == nil {
-		return ""
-	}
-	return *rule.Metadata.Labels.Dash0Comorigin
+	return dash0api.GetTelemetryTransformationRuleOrigin(rule)
 }
 
+// TelemetryTransformationRuleDeletedAt returns when the stored rule was deleted, or nil.
+func TelemetryTransformationRuleDeletedAt(rule *dash0api.TelemetryTransformationRuleDefinition) *time.Time {
+	if rule == nil || rule.Metadata.Annotations == nil {
+		return nil
+	}
+	return rule.Metadata.Annotations.Dash0ComdeletedAt
+}
+
+// TelemetryTransformationRuleIdentity returns what RouteDocument routes a rule by.
+func TelemetryTransformationRuleIdentity(rule *dash0api.TelemetryTransformationRuleDefinition, dataset *string) Identity {
+	return identityOf("telemetrytransformationrule", rule.Metadata.Name, dataset, rule)
+}
+
+// PrepareTelemetryTransformationRule turns rule into the body of a PUT. The path
+// carries the id or origin, so the body carries neither.
 func PrepareTelemetryTransformationRule(rule, stored *dash0api.TelemetryTransformationRuleDefinition, dataset *string) {
 	dash0api.StripTelemetryTransformationRuleServerFields(rule)
 	dash0api.ClearTelemetryTransformationRuleID(rule)
-	datasetName := "default"
-	if dataset != nil {
-		datasetName = *dataset
+	if rule.Metadata.Labels != nil {
+		rule.Metadata.Labels.Dash0Comorigin = nil
 	}
-	dash0api.SetTelemetryTransformationRuleDataset(rule, datasetName)
-	if stored != nil && stored.Metadata.Annotations != nil {
+	dash0api.SetTelemetryTransformationRuleDataset(rule, DatasetName(dataset))
+	if stored == nil {
+		// The API rejects a create that carries updated-at as a superseded version.
+		if rule.Metadata.Annotations != nil {
+			rule.Metadata.Annotations.Dash0ComupdatedAt = nil
+		}
+		return
+	}
+	if stored.Metadata.Annotations != nil {
 		if rule.Metadata.Annotations == nil {
 			rule.Metadata.Annotations = &dash0api.TelemetryTransformationRuleAnnotations{}
 		}
@@ -148,71 +167,49 @@ func PrepareTelemetryTransformationRule(rule, stored *dash0api.TelemetryTransfor
 	}
 }
 
-// PlanTelemetryTransformationRule reads the stored rule that ImportTelemetryTransformationRule would write.
-// Origin wins over id, and an id-only document must name an existing rule.
+// PlanTelemetryTransformationRule routes the rule with RouteDocument, reads the
+// stored rule that ImportTelemetryTransformationRule would write, and prepares
+// rule as the request body. The GET hides deleted rules and rules in other
+// datasets, so both route as a create: the PUT revives a deleted rule, and
+// fails with a conflict for an origin in another dataset.
 func PlanTelemetryTransformationRule(ctx context.Context, apiClient dash0api.Client, rule *dash0api.TelemetryTransformationRuleDefinition, dataset *string) (ImportPlan, error) {
-	origin := GetTelemetryTransformationRuleOrigin(rule)
-	key := origin
-	if key == "" {
-		key = dash0api.GetTelemetryTransformationRuleID(rule)
+	identity := TelemetryTransformationRuleIdentity(rule, dataset)
+	get := func(ctx context.Context, key string) (*dash0api.TelemetryTransformationRuleDefinition, error) {
+		return apiClient.GetTelemetryTransformationRule(ctx, key, dataset)
 	}
-	plan := ImportPlan{Key: key, Action: ActionCreated, Proposed: rule}
-	if key == "" {
-		return plan, nil
-	}
-	before, err := apiClient.GetTelemetryTransformationRule(ctx, key, dataset)
-	switch {
-	case err == nil:
-		plan.Action, plan.Before = ActionUpdated, before
-		return plan, nil
-	case !dash0api.IsNotFound(err):
+	route, err := RouteDocument(ctx, identity, get, GetTelemetryTransformationRuleOrigin)
+	plan := ImportPlan{Key: route.Key, Action: ActionCreated, Proposed: rule}
+	if err != nil {
 		return plan, err
-	case origin == "":
-		return plan, fmt.Errorf("telemetry transformation rule with id %q not found:\n  %w\nHint: set %s to create a rule and manage it as code", key, err, OriginLabel)
 	}
+	var stored *dash0api.TelemetryTransformationRuleDefinition
+	if !route.Create {
+		stored = route.Stored
+		plan.Action, plan.Before = ActionUpdated, stored
+	}
+	PrepareTelemetryTransformationRule(rule, stored, dataset)
 	return plan, nil
 }
 
+// ImportTelemetryTransformationRule creates or updates a rule through
+// RouteDocument, always by PUT.
 func ImportTelemetryTransformationRule(ctx context.Context, apiClient dash0api.Client, rule *dash0api.TelemetryTransformationRuleDefinition, dataset *string) (ImportResult, error) {
 	plan, err := PlanTelemetryTransformationRule(ctx, apiClient, rule, dataset)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	origin := GetTelemetryTransformationRuleOrigin(rule)
-	key, action := plan.Key, plan.Action
-	before, _ := plan.Before.(*dash0api.TelemetryTransformationRuleDefinition)
-	PrepareTelemetryTransformationRule(rule, before, dataset)
-	var result *dash0api.TelemetryTransformationRuleDefinition
-	if before != nil {
-		result, err = apiClient.UpdateTelemetryTransformationRule(ctx, key, rule, dataset)
-	} else {
-		result, err = apiClient.CreateTelemetryTransformationRule(ctx, rule, dataset)
-		if origin != "" && dash0api.IsConflict(err) {
-			// GET hides tombstones, but their origins stay reserved; only an explicit conflict permits recovery.
-			before, err = apiClient.GetTelemetryTransformationRule(ctx, origin, dataset)
-			switch {
-			case err == nil:
-				action = ActionUpdated
-				PrepareTelemetryTransformationRule(rule, before, dataset)
-			case dash0api.IsNotFound(err):
-				action = ActionRestored
-			default:
-				return ImportResult{}, err
-			}
-			result, err = apiClient.UpdateTelemetryTransformationRule(ctx, origin, rule, dataset)
-		}
-	}
+	result, err := apiClient.UpdateTelemetryTransformationRule(ctx, plan.Key, rule, dataset)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	if result.Metadata.Annotations != nil {
-		if err := RequireNotDeleted("Telemetry transformation rule", dash0api.GetTelemetryTransformationRuleName(result), dash0api.GetTelemetryTransformationRuleID(result), result.Metadata.Annotations.Dash0ComdeletedAt); err != nil {
-			return ImportResult{}, err
-		}
+	if result == nil {
+		return ImportResult{}, fmt.Errorf("the API returned no telemetry transformation rule")
 	}
-	var beforeAny any
-	if before != nil {
-		beforeAny = before
-	}
-	return ImportResult{Name: dash0api.GetTelemetryTransformationRuleName(result), ID: dash0api.GetTelemetryTransformationRuleID(result), Action: action, Before: beforeAny, After: result}, nil
+	return ImportResult{
+		Name:   dash0api.GetTelemetryTransformationRuleName(result),
+		ID:     dash0api.GetTelemetryTransformationRuleID(result),
+		Action: plan.Action,
+		Before: plan.Before,
+		After:  result,
+	}, nil
 }

@@ -332,10 +332,10 @@ func TestUpsertKey_Characterization(t *testing.T) {
 			withBoth:    {"i", "o", "GetSamplingRule(i) GetSamplingRule(o)"},
 		},
 		"telemetrytransformationrule": {
-			withNeither: {"", "", ""},
+			withNeither: {"", "", "GetTelemetryTransformationRule(dash0-cli_f611e7eec83e3b0ce7c413651b7a4257)"},
 			withOrigin:  {"o", "o", "GetTelemetryTransformationRule(o)"},
-			withID:      {"i", "i", "GetTelemetryTransformationRule(i) error: telemetry transformation rule \"n\" not found (status: 404)"},
-			withBoth:    {"o", "o", "GetTelemetryTransformationRule(o)"},
+			withID:      {"i", "i", "GetTelemetryTransformationRule(i) GetTelemetryTransformationRule(dash0-cli_f611e7eec83e3b0ce7c413651b7a4257)"},
+			withBoth:    {"i", "o", "GetTelemetryTransformationRule(i) GetTelemetryTransformationRule(o)"},
 		},
 	}
 

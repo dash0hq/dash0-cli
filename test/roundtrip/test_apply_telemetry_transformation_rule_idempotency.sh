@@ -177,11 +177,16 @@ echo "$AFTER_JSON" | jq -e --arg origin "$ORIGIN" '
   [.[] | select(.metadata.labels["dash0.com/origin"] == $origin)] | length == 0
 ' > /dev/null
 
-echo "--- Step 10: Create still conflicts with a hidden tombstone ---"
-expect_status 409 "$DASH0" telemetry-transformation-rules create -f "$EXAMPLE_FILE" --dataset "$DATASET"
+echo "--- Step 10: Create at the origin of a deleted rule restores it ---"
+"$DASH0" telemetry-transformation-rules create -f "$EXAMPLE_FILE" --dataset "$DATASET"
+"$DASH0" telemetry-transformation-rules get "$ORIGIN" --dataset "$DATASET" -o json | jq -e --arg id "$ID" '
+  .metadata.labels["dash0.com/id"] == $id
+' > /dev/null
+assert_single_rule
+"$DASH0" telemetry-transformation-rules delete "$ORIGIN" --dataset "$DATASET" --force
 expect_status 404 "$DASH0" telemetry-transformation-rules get "$ORIGIN" --dataset "$DATASET" -o json
 
-echo "--- Step 11: Apply recovers the same origin after POST 409 and GET 404 ---"
+echo "--- Step 11: Apply restores the same rule at its origin ---"
 RECOVER_OUT=$("$DASH0" apply -f "$EXAMPLE_FILE" --dataset "$DATASET")
 echo "$RECOVER_OUT"
 if echo "$RECOVER_OUT" | grep -q 'no changes'; then

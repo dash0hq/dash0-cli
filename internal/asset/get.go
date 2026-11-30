@@ -50,6 +50,9 @@ func GetRoutedAsset(ctx context.Context, apiClient dash0api.Client, kind, key st
 		deletedAt, err = SignalToMetricsRuleDeletedAt(stored), getErr
 	case "sampling":
 		_, err = apiClient.GetSamplingRule(ctx, key, dataset)
+	case "telemetrytransformationrule":
+		stored, getErr := apiClient.GetTelemetryTransformationRule(ctx, key, dataset)
+		deletedAt, err = TelemetryTransformationRuleDeletedAt(stored), getErr
 	case "timeseriesaggregation":
 		stored, getErr := apiClient.GetTimeSeriesAggregation(ctx, key, dataset)
 		deletedAt, err = TimeSeriesAggregationDeletedAt(stored), getErr

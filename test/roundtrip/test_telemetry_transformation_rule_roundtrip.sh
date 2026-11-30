@@ -122,10 +122,17 @@ echo "$DEFAULT_JSON" | jq -e --arg origin "$ORIGIN" '
   [.[] | select(.metadata.labels["dash0.com/origin"] == $origin)] | length == 0
 ' > /dev/null
 
-echo "--- Step 5: Create with the same origin conflicts instead of upserting ---"
-CONFLICT_FILE="${TMPDIR}/conflict.yaml"
-yq '.spec.priority = 400' "$YAML_FILE" > "$CONFLICT_FILE"
-expect_status 409 "$DASH0" telemetry-transformation-rules create -f "$CONFLICT_FILE" --dataset "$DATASET"
+echo "--- Step 5: Create with the same origin updates the rule instead of duplicating it ---"
+CHANGED_FILE="${TMPDIR}/changed.yaml"
+yq '.spec.priority = 400' "$YAML_FILE" > "$CHANGED_FILE"
+CHANGED_OUT=$("$DASH0" telemetry-transformation-rules create -f "$CHANGED_FILE" --dataset "$DATASET")
+echo "$CHANGED_OUT"
+if ! echo "$CHANGED_OUT" | grep -qE 'updated \(id: [^)]+\)[[:space:]]*$'; then
+  echo "FAIL: expected 'updated' when creating at an existing origin"
+  exit 1
+fi
+assert_spec "$CHANGED_FILE"
+"$DASH0" telemetry-transformation-rules create -f "$YAML_FILE" --dataset "$DATASET"
 assert_spec "$YAML_FILE"
 
 echo "--- Step 6: Update of an unknown origin returns 404 ---"

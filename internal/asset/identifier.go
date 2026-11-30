@@ -89,11 +89,6 @@ func ExtractIdentifier(data []byte) (string, error) {
 			return "", fmt.Errorf("failed to extract identifier: %w", err)
 		}
 		return dash0api.GetDatasetID(&dataset), nil
-	case "telemetrytransformationrule":
-		if origin := probe.label("dash0.com/origin"); origin != "" {
-			return origin, nil
-		}
-		return probe.label("dash0.com/id"), nil
 	default:
 		return probe.label("dash0.com/id"), nil
 	}
