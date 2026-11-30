@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DASH0="${SCRIPT_DIR}/../../build/dash0"
+DASH0="${DASH0_BIN:-${SCRIPT_DIR}/../../build/dash0}"
+export DASH0_BIN="$DASH0"
 
 PASSED=0
 FAILED=0
@@ -72,6 +73,7 @@ API_TESTS=(
   "${SCRIPT_DIR}/test_apply_notification_channel_idempotency.sh"
   "${SCRIPT_DIR}/test_apply_notification_channel_assets_warning.sh"
   "${SCRIPT_DIR}/test_apply_time_series_aggregation_idempotency.sh"
+  "${SCRIPT_DIR}/test_apply_telemetry_transformation_rule_idempotency.sh"
   "${SCRIPT_DIR}/test_apply_agent0_skill_idempotency.sh"
   "${SCRIPT_DIR}/test_agent0_skill_roundtrip.sh"
   "${SCRIPT_DIR}/test_apply_eval_idempotency.sh"
@@ -96,6 +98,7 @@ API_TESTS=(
   "${SCRIPT_DIR}/test_apply_signal_to_metrics_rule_idempotency.sh"
   "${SCRIPT_DIR}/test_sampling_rule_roundtrip.sh"
   "${SCRIPT_DIR}/test_apply_sampling_rule_idempotency.sh"
+  "${SCRIPT_DIR}/test_telemetry_transformation_rule_roundtrip.sh"
   "${SCRIPT_DIR}/test_dataset_roundtrip.sh"
   "${SCRIPT_DIR}/test_auth_token_roundtrip.sh"
   "${SCRIPT_DIR}/test_aws_metric_scrape_config_roundtrip.sh"
