@@ -106,7 +106,7 @@ func ImportRecordingRule(ctx context.Context, apiClient dash0api.Client, rule *d
 // onto rule. It returns any preflight error other than "not found"; Key is
 // empty when the id read failed, because the write has no target.
 func PlanRecordingRule(ctx context.Context, apiClient dash0api.Client, rule *dash0api.RecordingRule, dataset *string) (ImportPlan, error) {
-	// StripRecordingRuleServerFields clears the id and origin, so read the identity first.
+	// StripRecordingRuleServerFields clears the id, so read the identity first.
 	identity := RecordingRuleIdentity(rule, dataset)
 	dash0api.StripRecordingRuleServerFields(rule)
 	get := func(ctx context.Context, key string) (*dash0api.RecordingRule, error) {

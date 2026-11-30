@@ -100,6 +100,7 @@ func runUpdate(ctx context.Context, args []string, flags *asset.FileInputFlags) 
 		dash0api.ClearSamplingRuleID(rule)
 	}
 	dash0api.StripSamplingRuleServerFields(rule)
+	asset.ClearUpdateOrigin(rule)
 
 	if warning := asset.SamplingTurnOnWarning(ctx, apiClient, rule, before, dataset); warning != "" {
 		printWarnings(os.Stderr, []string{warning})

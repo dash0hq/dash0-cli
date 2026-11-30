@@ -35,7 +35,6 @@ func ImportSyntheticCheck(ctx context.Context, apiClient dash0api.Client, check 
 // preflight error other than "not found"; Key is empty when the id read
 // failed, because the write has no target.
 func PlanSyntheticCheck(ctx context.Context, apiClient dash0api.Client, check *dash0api.SyntheticCheckDefinition, dataset *string) (ImportPlan, error) {
-	// StripSyntheticCheckServerFields clears the origin, so read the identity first.
 	identity := SyntheticCheckIdentity(check, dataset)
 	dash0api.StripSyntheticCheckServerFields(check)
 	get := func(ctx context.Context, key string) (*dash0api.SyntheticCheckDefinition, error) {
