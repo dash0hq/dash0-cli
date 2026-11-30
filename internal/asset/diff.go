@@ -164,9 +164,10 @@ func marshalForDiff(asset any) (string, error) {
 			return "", fmt.Errorf("failed to unmarshal signal-to-metrics rule: %w", err)
 		}
 		// The strip drops the version, timestamps, and dataset, which the
-		// server sets on every write, and the body never carries the origin. It keeps the id on purpose, so clear
-		// it too: a hand-written document upserted by origin carries no id, and
-		// keeping it would show up as a phantom removal in the diff.
+		// server sets on every write, and the body never carries the origin.
+		// The strip keeps the id on purpose, so clear it too: a hand-written
+		// document upserted by origin carries no id, and keeping it would show
+		// up as a phantom removal in the diff.
 		dash0api.StripSignalToMetricsServerFields(&r)
 		dash0api.ClearSignalToMetricsID(&r)
 		ClearUpdateOrigin(&r)
@@ -177,9 +178,10 @@ func marshalForDiff(asset any) (string, error) {
 			return "", fmt.Errorf("failed to unmarshal sampling rule: %w", err)
 		}
 		// The strip drops the version, source, and dataset labels, which the
-		// server sets on every write, and the body never carries the origin. It keeps the id on purpose, so
-		// clear it too: a document upserted by origin carries no id, and keeping
-		// it would show up as a phantom removal in the diff.
+		// server sets on every write, and the body never carries the origin.
+		// The strip keeps the id on purpose, so clear it too: a document
+		// upserted by origin carries no id, and keeping it would show up as a
+		// phantom removal in the diff.
 		dash0api.StripSamplingRuleServerFields(&r)
 		dash0api.ClearSamplingRuleID(&r)
 		ClearUpdateOrigin(&r)

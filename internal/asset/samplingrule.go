@@ -245,7 +245,8 @@ func SamplingRuleUsesOrigin(data []byte) (bool, error) {
 // The path carries the origin, so the body never does.
 //
 // The labels are read before StripSamplingRuleServerFields, which clears the
-// origin and the dataset label. The dataset label must not be sent: on writes
+// dataset label, and ClearUpdateOrigin, which clears the origin. The dataset
+// label must not be sent: on writes
 // it currently wins over the dataset query parameter, so an exported rule
 // would otherwise land in the dataset it was exported from.
 //
