@@ -26,17 +26,17 @@ func buildPlan(planned []plannedDoc, sincePlan *gitutil.SincePlan) (*preview.Pla
 	for _, pd := range planned {
 		documents = append(documents, pd.doc)
 		for _, p := range pd.plans {
-			change := preview.Change{Op: "create", Kind: p.displayKind, Name: p.name, OriginOrID: p.plan.Key}
-			if p.reportID != "" {
-				change.OriginOrID = p.reportID
+			change := preview.Change{Op: "create", Kind: p.DisplayKind, Name: p.Name, OriginOrID: p.Plan.Key}
+			if p.ReportID != "" {
+				change.OriginOrID = p.ReportID
 			}
 			// A PrometheusRule expands to check rules and a recording rule,
 			// which apply --dry-run's one CRD row has no kind for.
 			if asset.NormalizeKind(pd.doc.Kind) != "prometheusrule" {
-				change.Kind, change.TextKind = pd.doc.Kind, p.displayKind
+				change.Kind, change.TextKind = pd.doc.Kind, p.DisplayKind
 			}
-			if p.plan.Action == asset.ActionUpdated {
-				text, err := asset.UnifiedDiff(asset.KindDisplayName(p.displayKind), p.plan.Before, p.plan.Proposed)
+			if p.Plan.Action == asset.ActionUpdated {
+				text, err := asset.UnifiedDiff(asset.KindDisplayName(p.DisplayKind), p.Plan.Before, p.Plan.Proposed)
 				if err != nil {
 					return nil, err
 				}

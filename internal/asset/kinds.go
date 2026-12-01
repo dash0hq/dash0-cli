@@ -19,6 +19,8 @@ type kindBehavior struct {
 	// the dry run show for a document.
 	decodeHeader func(data []byte) (name, id string, err error)
 	apply        func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error)
+	// plan is the read diff makes instead of apply's write.
+	plan func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error)
 	// idOnlyDelete is the warning `apply --since` prints before it deletes an
 	// asset its document identified by dash0.com/id alone, or nil.
 	idOnlyDelete *idOnlyDeleteWarning
@@ -28,8 +30,8 @@ type kindBehavior struct {
 // tokens only have a display name: apply reaches recording rules through
 // PrometheusRule, and does not accept auth tokens.
 var kinds = map[string]kindBehavior{
-	"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard},
-	"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard},
+	"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard},
+	"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard},
 	"persesdashboard": {
 		displayName: "PersesDashboard",
 		decodeHeader: header(func(perses *dash0api.PersesDashboard) (string, string) {
@@ -40,6 +42,7 @@ var kinds = map[string]kindBehavior{
 			return dash0api.GetPersesDashboardName(perses), id
 		}),
 		apply: applyDashboard,
+		plan:  previewDashboard,
 	},
 	"checkrule": {
 		displayName: "Check rule",
@@ -47,6 +50,7 @@ var kinds = map[string]kindBehavior{
 			return dash0api.GetCheckRuleName(rule), idThenOrigin(rule)
 		}),
 		apply: applyCheckRule,
+		plan:  previewCheckRules,
 	},
 	"prometheusrule": {
 		displayName: "PrometheusRule",
@@ -61,6 +65,7 @@ var kinds = map[string]kindBehavior{
 			return partial.Metadata.Name, id
 		}),
 		apply: applyPrometheusRule,
+		plan:  previewPrometheusRule,
 	},
 	"recordingrule": {displayName: "Recording rule"},
 	"syntheticcheck": {
@@ -79,6 +84,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 		},
+		plan: previewSyntheticCheck,
 	},
 	"slo": {
 		displayName: "SLO",
@@ -96,6 +102,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 		},
+		plan:         previewSLO,
 		idOnlyDelete: idOnlyDelete("SLO", "an SLO", "SLOs", SLOUsesOrigin),
 	},
 	"view": {
@@ -114,6 +121,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 		},
+		plan: previewView,
 	},
 	"spamfilter": {
 		displayName: "Spam filter",
@@ -123,6 +131,7 @@ var kinds = map[string]kindBehavior{
 			return dash0api.GetSpamFilterName(filter), dash0api.GetSpamFilterID(filter)
 		}),
 		apply:        applySpamFilter,
+		plan:         previewSpamFilter,
 		idOnlyDelete: idOnlyDelete("spam filter", "a spam filter", "spam filters", SpamFilterUsesOrigin),
 	},
 	"notificationchannel": {
@@ -145,6 +154,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0NotificationChannel", ImportResult: result}}, nil
 		},
+		plan: previewNotificationChannel,
 	},
 	"timeseriesaggregation": {
 		displayName: "Time series aggregation",
@@ -166,6 +176,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0TimeSeriesAggregation", ImportResult: result}}, nil
 		},
+		plan: previewTimeSeriesAggregation,
 	},
 	"signaltometrics": {
 		displayName: SignalToMetricsRuleDisplayKind,
@@ -187,6 +198,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0SignalToMetrics", ImportResult: result}}, nil
 		},
+		plan:         previewSignalToMetricsRule,
 		idOnlyDelete: idOnlyDelete("signal-to-metrics rule", "a signal-to-metrics rule", "signal-to-metrics rules", SignalToMetricsRuleUsesOrigin),
 	},
 	"sampling": {
@@ -212,6 +224,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0Sampling", ImportResult: result}}, nil
 		},
+		plan:         previewSamplingRule,
 		idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
 	},
 	"team": {
@@ -234,6 +247,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0Team", ImportResult: result}}, nil
 		},
+		plan:         previewTeam,
 		idOnlyDelete: idOnlyDelete("team", "a team", "teams", TeamUsesOrigin),
 	},
 	"dataset": {
@@ -256,6 +270,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0Dataset", ImportResult: result}}, nil
 		},
+		plan: previewDataset,
 	},
 	"authtoken": {displayName: "Auth token"},
 	"skill": {
@@ -278,6 +293,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0Skill", ImportResult: result}}, nil
 		},
+		plan: previewCustomSkill,
 	},
 	"awsmetricscrapeconfig": {
 		displayName: "AWS metric scrape config",
@@ -297,6 +313,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
 		},
+		plan: previewAwsMetricScrapeConfig,
 	},
 	"generativeaievaluation": {
 		displayName: GenerativeAiEvaluationDisplayName,
@@ -318,6 +335,7 @@ var kinds = map[string]kindBehavior{
 			}
 			return []AppliedAsset{{Kind: "Dash0GenerativeAiEvaluation", ImportResult: result}}, nil
 		},
+		plan:         previewGenerativeAiEvaluation,
 		idOnlyDelete: idOnlyDelete("eval", "an eval", "evals", GenerativeAiEvaluationUsesOrigin),
 	},
 }
