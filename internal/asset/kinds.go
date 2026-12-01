@@ -19,7 +19,8 @@ type kindBehavior struct {
 	decodeHeader func(data []byte) (name, id string, err error)
 	apply        func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error)
 	// plan is the read diff makes instead of apply's write.
-	plan func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error)
+	plan   func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error)
+	delete *DeleteBehavior
 	// idOnlyDelete is the warning `apply --since` prints before it deletes an
 	// asset its document identified by dash0.com/id alone, or nil.
 	idOnlyDelete *idOnlyDeleteWarning
@@ -34,8 +35,8 @@ var kinds map[string]kindBehavior
 // such as KindDisplayName, which a package-level initializer cannot do.
 func init() {
 	kinds = map[string]kindBehavior{
-		"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard},
-		"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard},
+		"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard, delete: dashboardDelete},
+		"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard, delete: dashboardDelete},
 		"persesdashboard": {
 			displayName: "PersesDashboard",
 			decodeHeader: header(func(perses *dash0api.PersesDashboard) (string, string) {
@@ -45,8 +46,9 @@ func init() {
 				}
 				return dash0api.GetPersesDashboardName(perses), id
 			}),
-			apply: applyDashboard,
-			plan:  previewDashboard,
+			apply:  applyDashboard,
+			plan:   previewDashboard,
+			delete: dashboardDelete,
 		},
 		"checkrule": {
 			displayName: "Check rule",
@@ -55,6 +57,15 @@ func init() {
 			}),
 			apply: applyCheckRule,
 			plan:  previewCheckRules,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetCheckRule(ctx, key, dataset)
+					return CheckRuleDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteCheckRule(ctx, key, dataset)
+				},
+			},
 		},
 		"prometheusrule": {
 			displayName: "PrometheusRule",
@@ -71,7 +82,7 @@ func init() {
 			apply: applyPrometheusRule,
 			plan:  previewPrometheusRule,
 		},
-		"recordingrule": {displayName: "Recording rule"},
+		"recordingrule": {displayName: "Recording rule", delete: recordingRuleDelete},
 		"syntheticcheck": {
 			displayName: "Synthetic check",
 			decodeHeader: header(func(check *dash0api.SyntheticCheckDefinition) (string, string) {
@@ -89,6 +100,15 @@ func init() {
 				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
 			plan: previewSyntheticCheck,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetSyntheticCheck(ctx, key, dataset)
+					return SyntheticCheckDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSyntheticCheck(ctx, key, dataset)
+				},
+			},
 		},
 		"slo": {
 			displayName: "SLO",
@@ -108,6 +128,15 @@ func init() {
 			},
 			plan:         previewSLO,
 			idOnlyDelete: idOnlyDelete("SLO", "an SLO", "SLOs", SLOUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetSLO(ctx, key, dataset)
+					return SLODeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSLO(ctx, key, dataset)
+				},
+			},
 		},
 		"view": {
 			displayName: "View",
@@ -126,6 +155,15 @@ func init() {
 				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
 			plan: previewView,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetView(ctx, key, dataset)
+					return ViewDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteView(ctx, key, dataset)
+				},
+			},
 		},
 		"spamfilter": {
 			displayName: "Spam filter",
@@ -137,6 +175,15 @@ func init() {
 			apply:        applySpamFilter,
 			plan:         previewSpamFilter,
 			idOnlyDelete: idOnlyDelete("spam filter", "a spam filter", "spam filters", SpamFilterUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					_, err := apiClient.GetSpamFilter(ctx, key, dataset)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSpamFilter(ctx, key, dataset)
+				},
+			},
 		},
 		"notificationchannel": {
 			displayName: "Notification channel",
@@ -159,6 +206,15 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0NotificationChannel", ImportResult: result}}, nil
 			},
 			plan: previewNotificationChannel,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
+					_, err := apiClient.GetNotificationChannel(ctx, key)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteNotificationChannel(ctx, key)
+				},
+			},
 		},
 		"timeseriesaggregation": {
 			displayName: "Time series aggregation",
@@ -181,6 +237,16 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0TimeSeriesAggregation", ImportResult: result}}, nil
 			},
 			plan: previewTimeSeriesAggregation,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetTimeSeriesAggregation(ctx, key, dataset)
+					return TimeSeriesAggregationDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteTimeSeriesAggregation(ctx, key, dataset)
+				},
+				WrongDataset: wrongDataset(IsTimeSeriesAggregationWrongDataset, WrapTimeSeriesAggregationWrongDataset),
+			},
 		},
 		"signaltometrics": {
 			displayName: SignalToMetricsRuleDisplayKind,
@@ -204,6 +270,16 @@ func init() {
 			},
 			plan:         previewSignalToMetricsRule,
 			idOnlyDelete: idOnlyDelete("signal-to-metrics rule", "a signal-to-metrics rule", "signal-to-metrics rules", SignalToMetricsRuleUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetSignalToMetrics(ctx, key, dataset)
+					return SignalToMetricsRuleDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSignalToMetrics(ctx, key, dataset)
+				},
+				WrongDataset: wrongDataset(IsSignalToMetricsRuleWrongDataset, WrapSignalToMetricsRuleWrongDataset),
+			},
 		},
 		"sampling": {
 			displayName: SamplingRuleDisplayKind,
@@ -227,6 +303,17 @@ func init() {
 			},
 			plan:         previewSamplingRule,
 			idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					_, err := apiClient.GetSamplingRule(ctx, key, dataset)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSamplingRule(ctx, key, dataset)
+				},
+				WrongDataset:       wrongDataset(IsSamplingRuleWrongDataset, WrapSamplingRuleWrongDataset),
+				AgentModeForceNote: SamplingRuleDeleteNote,
+			},
 		},
 		"telemetrytransformationrule": {
 			displayName: "Telemetry transformation rule",
@@ -253,6 +340,15 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0TelemetryTransformationRule", ImportResult: result}}, nil
 			},
 			plan: previewTelemetryTransformationRule,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetTelemetryTransformationRule(ctx, key, dataset)
+					return TelemetryTransformationRuleDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteTelemetryTransformationRule(ctx, key, nil, dataset)
+				},
+			},
 		},
 		"team": {
 			displayName: "Team",
@@ -276,6 +372,15 @@ func init() {
 			},
 			plan:         previewTeam,
 			idOnlyDelete: idOnlyDelete("team", "a team", "teams", TeamUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
+					_, err := apiClient.GetTeam(ctx, key)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteTeam(ctx, key)
+				},
+			},
 		},
 		"dataset": {
 			displayName: "Dataset",
@@ -298,6 +403,12 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0Dataset", ImportResult: result}}, nil
 			},
 			plan: previewDataset,
+			delete: &DeleteBehavior{
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteDataset(ctx, key)
+				},
+				AgentModeForceNote: DatasetSoftDeleteNote,
+			},
 		},
 		"authtoken": {displayName: "Auth token"},
 		"skill": {
@@ -321,6 +432,15 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0Skill", ImportResult: result}}, nil
 			},
 			plan: previewCustomSkill,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
+					stored, err := apiClient.GetCustomSkill(ctx, key)
+					return CustomSkillDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteCustomSkill(ctx, key)
+				},
+			},
 		},
 		"awsmetricscrapeconfig": {
 			displayName: "AWS metric scrape config",
@@ -341,6 +461,11 @@ func init() {
 				return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
 			},
 			plan: previewAwsMetricScrapeConfig,
+			delete: &DeleteBehavior{
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteAwsMetricScrapeConfig(ctx, key)
+				},
+			},
 		},
 		"darkplanerepositorysettings": {
 			displayName: DarkplaneRepositorySettingsDisplayKind,
@@ -368,6 +493,18 @@ func init() {
 				return []AppliedAsset{{Kind: DarkplaneRepositorySettingsKind, ImportResult: result}}, nil
 			},
 			plan: previewDarkplaneRepositorySettings,
+			// Resets the settings to the defaults and keeps the repository and its
+			// version history. A slug AutoMerge no longer observes is a 404, so it
+			// reads as already gone.
+			delete: &DeleteBehavior{
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					repositoryID, err := ResolveDarkplaneRepositoryID(ctx, apiClient, ParseDarkplaneRepositoryRef(key))
+					if err != nil {
+						return err
+					}
+					return apiClient.DeleteDarkplaneRepositorySettings(ctx, repositoryID)
+				},
+			},
 		},
 		"generativeaievaluation": {
 			displayName: GenerativeAiEvaluationDisplayName,
@@ -391,6 +528,15 @@ func init() {
 			},
 			plan:         previewGenerativeAiEvaluation,
 			idOnlyDelete: idOnlyDelete("eval", "an eval", "evals", GenerativeAiEvaluationUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetGenerativeAiEvaluation(ctx, key, dataset)
+					return GenerativeAiEvaluationDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteGenerativeAiEvaluation(ctx, key, dataset)
+				},
+			},
 		},
 	}
 }
@@ -427,6 +573,36 @@ func header[T any](read func(*T) (name, id string)) func([]byte) (string, string
 var dashboardHeader = header(func(dashboard *dash0api.DashboardDefinition) (string, string) {
 	return cmp.Or(dash0api.GetDashboardName(dashboard), dashboard.Metadata.Name), DashboardKey(dashboard)
 })
+
+var dashboardDelete = &DeleteBehavior{
+	Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+		stored, err := apiClient.GetDashboard(ctx, key, dataset)
+		return DashboardDeletedAt(stored) != nil, err
+	},
+	Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+		return apiClient.DeleteDashboard(ctx, key, dataset)
+	},
+}
+
+var recordingRuleDelete = &DeleteBehavior{
+	Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+		stored, err := apiClient.GetRecordingRule(ctx, key, dataset)
+		return RecordingRuleDeletedAt(stored) != nil, err
+	},
+	Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+		return apiClient.DeleteRecordingRule(ctx, key, dataset)
+	},
+}
+
+// wrongDataset explains the error of an asset that exists in another dataset.
+func wrongDataset(is func(error) bool, wrap func(error, string) error) func(error, string) error {
+	return func(err error, key string) error {
+		if !is(err) {
+			return nil
+		}
+		return wrap(err, key)
+	}
+}
 
 func applyDashboard(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
 	dashboard, inferredName, err := ParseDashboard(doc.Raw)
