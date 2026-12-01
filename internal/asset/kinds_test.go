@@ -18,6 +18,11 @@ func TestKinds_EveryValidKindHasEveryBehavior(t *testing.T) {
 		assert.NotNilf(t, behavior.decodeHeader, "kind %q has no header decoder", kind)
 		assert.NotNilf(t, behavior.apply, "kind %q has no apply", kind)
 		assert.NotNilf(t, behavior.plan, "kind %q has no plan", kind)
+		// internal/apply deletes a whole PrometheusRule, because it needs the
+		// alerts and declared check rule ids from the --since plan.
+		if kind != "prometheusrule" {
+			assert.NotNilf(t, behavior.delete, "kind %q has no --since delete", kind)
+		}
 	}
 }
 
