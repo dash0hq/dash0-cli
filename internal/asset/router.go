@@ -143,12 +143,10 @@ func InferOrigin(kind, name, dataset string) string {
 }
 
 // InferKindOrigin returns the origin apply infers for a document of kind
-// named name. Teams, notification channels, and Agent0 skills are
-// organization-level, so theirs has no dataset.
+// named name. An organization-level kind's origin has no dataset.
 func InferKindOrigin(kind, name string, dataset *string) string {
 	kind = InferredOriginKind(kind)
-	switch kind {
-	case "team", "notificationchannel", "skill":
+	if kinds[kind].orgLevel {
 		return InferOrigin(kind, name, "")
 	}
 	return InferOrigin(kind, name, DatasetName(dataset))
@@ -309,32 +307,9 @@ func documentIdentity(doc Document, dataset *string) (Identity, bool) {
 
 type routedParser func(raw []byte, dataset *string) (identity Identity, name string, err error)
 
-// routedParsers holds every kind RouteDocument serves. A kind not in it is not
-// routed yet.
-var routedParsers = map[string]routedParser{
-	"dashboard":                   parseRoutedDashboard,
-	"ephemeraldashboard":          parseRoutedDashboard,
-	"persesdashboard":             parseRoutedDashboard,
-	"team":                        parseRoutedTeam,
-	"notificationchannel":         parseRoutedNotificationChannel,
-	"timeseriesaggregation":       parseRoutedTimeSeriesAggregation,
-	"spamfilter":                  parseRoutedSpamFilter,
-	"slo":                         parseRoutedSLO,
-	"generativeaievaluation":      parseRoutedGenerativeAiEvaluation,
-	"signaltometrics":             parseRoutedSignalToMetricsRule,
-	"sampling":                    parseRoutedSamplingRule,
-	"telemetrytransformationrule": parseRoutedTelemetryTransformationRule,
-	"skill":                       parseRoutedCustomSkill,
-	"view":                        parseRoutedView,
-	"syntheticcheck":              parseRoutedSyntheticCheck,
-	"checkrule":                   parseRoutedCheckRule,
-	"prometheusrule":              parseRoutedPrometheusRule,
-}
-
 // IsRoutedKind reports whether RouteDocument serves kind.
 func IsRoutedKind(kind string) bool {
-	_, routed := routedParsers[NormalizeKind(kind)]
-	return routed
+	return kinds[NormalizeKind(kind)].route != nil
 }
 
 // DocumentCreateOrigin returns the origin apply creates the document by, or ""
@@ -351,8 +326,8 @@ func DocumentCreateOrigin(doc Document, dataset *string) string {
 // name its inferred origin comes from, and false for the kinds
 // documentIdentity leaves out.
 func parseRoutedIdentity(kind string, raw []byte, dataset *string) (identity Identity, name string, routed bool, err error) {
-	parse, routed := routedParsers[NormalizeKind(kind)]
-	if !routed {
+	parse := kinds[NormalizeKind(kind)].route
+	if parse == nil {
 		return Identity{}, "", false, nil
 	}
 	identity, name, err = parse(raw, dataset)

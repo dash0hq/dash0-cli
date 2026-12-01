@@ -4,14 +4,15 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
 	"github.com/dash0hq/dash0-cli/internal/client"
 )
 
-// kindBehavior is what the CLI knows about one asset kind. Every kind in
-// ValidKinds sets every field except idOnlyDelete, and a test checks this.
+// kindBehavior is what the CLI knows about one asset kind. A test checks which
+// fields every kind in ValidKinds must set.
 type kindBehavior struct {
 	displayName string
 	// decodeHeader returns the name and the identifier that validation and
@@ -21,10 +22,26 @@ type kindBehavior struct {
 	// plan is the read diff makes instead of apply's write.
 	plan   func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error)
 	delete *DeleteBehavior
+	// documentKind is the kind as a document writes it, for messages.
+	documentKind string
+	// applyHelp is the kind's line in the apply help, or "" for a kind
+	// another line already names.
+	applyHelp string
+	// route is the parser RouteDocument routes the kind by, or nil for a kind
+	// with its own rule.
+	route routedParser
+	// identifier reads the identifier of a kind without route.
+	identifier func(probe identifierProbe, data []byte) (string, error)
+	// orgLevel kinds infer their origin without a dataset.
+	orgLevel bool
 	// idOnlyDelete is the warning `apply --since` prints before it deletes an
 	// asset its document identified by dash0.com/id alone, or nil.
 	idOnlyDelete *idOnlyDeleteWarning
 }
+
+// ValidKinds lists every normalized kind apply accepts, in the order messages
+// name them. A test checks that it matches the kinds in kinds that apply.
+var ValidKinds = []string{"dashboard", "ephemeraldashboard", "persesdashboard", "checkrule", "prometheusrule", "syntheticcheck", "slo", "view", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "signaltometrics", "sampling", "telemetrytransformationrule", "dataset", "skill", "awsmetricscrapeconfig", "generativeaievaluation", "darkplanerepositorysettings"}
 
 // kinds maps every normalized kind to its behavior. Recording rules and auth
 // tokens only have a display name: apply reaches recording rules through
@@ -35,10 +52,30 @@ var kinds map[string]kindBehavior
 // such as KindDisplayName, which a package-level initializer cannot do.
 func init() {
 	kinds = map[string]kindBehavior{
-		"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard, delete: dashboardDelete},
-		"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard, delete: dashboardDelete},
+		"dashboard": {
+			displayName:  "Dashboard",
+			documentKind: "Dashboard",
+			applyHelp:    "Dashboard (or PersesDashboard CRD)",
+			route:        parseRoutedDashboard,
+			decodeHeader: dashboardHeader,
+			apply:        applyDashboard,
+			plan:         previewDashboard,
+			delete:       dashboardDelete,
+		},
+		"ephemeraldashboard": {
+			displayName:  "Ephemeral dashboard",
+			documentKind: "EphemeralDashboard",
+			applyHelp:    "EphemeralDashboard",
+			route:        parseRoutedDashboard,
+			decodeHeader: dashboardHeader,
+			apply:        applyDashboard,
+			plan:         previewDashboard,
+			delete:       dashboardDelete,
+		},
 		"persesdashboard": {
-			displayName: "PersesDashboard",
+			displayName:  "PersesDashboard",
+			documentKind: "PersesDashboard",
+			route:        parseRoutedDashboard,
 			decodeHeader: header(func(perses *dash0api.PersesDashboard) (string, string) {
 				id := dash0api.GetPersesDashboardID(perses)
 				if id == "" {
@@ -51,7 +88,10 @@ func init() {
 			delete: dashboardDelete,
 		},
 		"checkrule": {
-			displayName: "Check rule",
+			displayName:  "Check rule",
+			documentKind: "CheckRule",
+			applyHelp:    "CheckRule (or PrometheusRule CRD with alerting rules)",
+			route:        parseRoutedCheckRule,
 			decodeHeader: header(func(rule *dash0api.PrometheusAlertRule) (string, string) {
 				return dash0api.GetCheckRuleName(rule), idThenOrigin(rule)
 			}),
@@ -68,7 +108,10 @@ func init() {
 			},
 		},
 		"prometheusrule": {
-			displayName: "PrometheusRule",
+			displayName:  "PrometheusRule",
+			documentKind: "PrometheusRule",
+			applyHelp:    "PrometheusRule CRD with recording rules",
+			route:        parseRoutedPrometheusRule,
 			// Only the metadata is read, which has no time.Duration fields.
 			decodeHeader: header(func(partial *struct {
 				Metadata dash0api.PrometheusRulesMetadata `json:"metadata"`
@@ -86,7 +129,10 @@ func init() {
 		// whole-CRD delete in internal/apply calls this endpoint on its own.
 		"recordingrule": {displayName: "Recording rule", delete: recordingRuleDelete},
 		"syntheticcheck": {
-			displayName: "Synthetic check",
+			displayName:  "Synthetic check",
+			documentKind: "SyntheticCheck",
+			applyHelp:    "SyntheticCheck",
+			route:        parseRoutedSyntheticCheck,
 			decodeHeader: header(func(check *dash0api.SyntheticCheckDefinition) (string, string) {
 				return dash0api.GetSyntheticCheckName(check), idThenOrigin(check)
 			}),
@@ -113,7 +159,10 @@ func init() {
 			},
 		},
 		"slo": {
-			displayName: "SLO",
+			displayName:  "SLO",
+			documentKind: "SLO",
+			applyHelp:    "SLO",
+			route:        parseRoutedSLO,
 			decodeHeader: header(func(slo *dash0api.SloDefinition) (string, string) {
 				return dash0api.GetSLOName(slo), PreferredKey(slo)
 			}),
@@ -141,7 +190,10 @@ func init() {
 			},
 		},
 		"view": {
-			displayName: "View",
+			displayName:  "View",
+			documentKind: "View",
+			applyHelp:    "View",
+			route:        parseRoutedView,
 			decodeHeader: header(func(view *dash0api.ViewDefinition) (string, string) {
 				return dash0api.GetViewName(view), idThenOrigin(view)
 			}),
@@ -168,7 +220,10 @@ func init() {
 			},
 		},
 		"spamfilter": {
-			displayName: "Spam filter",
+			displayName:  "Spam filter",
+			documentKind: "Dash0SpamFilter",
+			applyHelp:    "Dash0SpamFilter",
+			route:        parseRoutedSpamFilter,
 			// The metadata is the same in v1alpha1 and v1alpha2, so the v1alpha1
 			// type reads the header of both.
 			decodeHeader: header(func(filter *dash0api.SpamFilter) (string, string) {
@@ -188,7 +243,11 @@ func init() {
 			},
 		},
 		"notificationchannel": {
-			displayName: "Notification channel",
+			displayName:  "Notification channel",
+			documentKind: "Dash0NotificationChannel",
+			applyHelp:    "Dash0NotificationChannel",
+			route:        parseRoutedNotificationChannel,
+			orgLevel:     true,
 			decodeHeader: header(func(channel *dash0api.NotificationChannelDefinition) (string, string) {
 				id := dash0api.GetNotificationChannelID(channel)
 				if id == "" {
@@ -219,7 +278,10 @@ func init() {
 			},
 		},
 		"timeseriesaggregation": {
-			displayName: "Time series aggregation",
+			displayName:  "Time series aggregation",
+			documentKind: "Dash0TimeSeriesAggregation",
+			applyHelp:    "Dash0TimeSeriesAggregation",
+			route:        parseRoutedTimeSeriesAggregation,
 			decodeHeader: header(func(aggregation *dash0api.TimeSeriesAggregationDefinition) (string, string) {
 				return dash0api.GetTimeSeriesAggregationName(aggregation), GetTimeSeriesAggregationOrigin(aggregation)
 			}),
@@ -254,7 +316,10 @@ func init() {
 			},
 		},
 		"signaltometrics": {
-			displayName: SignalToMetricsRuleDisplayKind,
+			displayName:  SignalToMetricsRuleDisplayKind,
+			documentKind: "Dash0SignalToMetrics",
+			applyHelp:    "Dash0SignalToMetrics (signal-to-metrics rule)",
+			route:        parseRoutedSignalToMetricsRule,
 			decodeHeader: header(func(rule *dash0api.SignalToMetricsDefinition) (string, string) {
 				return dash0api.GetSignalToMetricsName(rule), SignalToMetricsRuleKey(rule)
 			}),
@@ -287,7 +352,10 @@ func init() {
 			},
 		},
 		"sampling": {
-			displayName: SamplingRuleDisplayKind,
+			displayName:  SamplingRuleDisplayKind,
+			documentKind: "Dash0Sampling",
+			applyHelp:    "Dash0Sampling (sampling rule)",
+			route:        parseRoutedSamplingRule,
 			decodeHeader: header(func(rule *dash0api.SamplingDefinition) (string, string) {
 				return dash0api.GetSamplingRuleName(rule), SamplingRuleKey(rule)
 			}),
@@ -324,7 +392,10 @@ func init() {
 			},
 		},
 		"telemetrytransformationrule": {
-			displayName: "Telemetry transformation rule",
+			displayName:  "Telemetry transformation rule",
+			documentKind: "Dash0TelemetryTransformationRule",
+			applyHelp:    "Dash0TelemetryTransformationRule",
+			route:        parseRoutedTelemetryTransformationRule,
 			decodeHeader: func(data []byte) (string, string, error) {
 				rule, err := ParseTelemetryTransformationRule(data)
 				if err != nil {
@@ -359,7 +430,11 @@ func init() {
 			},
 		},
 		"team": {
-			displayName: "Team",
+			displayName:  "Team",
+			documentKind: "Dash0Team",
+			applyHelp:    "Dash0Team",
+			route:        parseRoutedTeam,
+			orgLevel:     true,
 			decodeHeader: header(func(team *dash0api.TeamDefinitionV1Alpha1) (string, string) {
 				name := dash0api.GetTeamDisplayName(team)
 				if name == "" {
@@ -391,7 +466,11 @@ func init() {
 			},
 		},
 		"dataset": {
-			displayName: "Dataset",
+			displayName:  "Dataset",
+			documentKind: "Dash0Dataset",
+			applyHelp:    "Dash0Dataset",
+			identifier:   datasetIdentifier,
+			orgLevel:     true,
 			decodeHeader: header(func(dataset *dash0api.DatasetDefinition) (string, string) {
 				return dash0api.GetDatasetName(dataset), dash0api.GetDatasetID(dataset)
 			}),
@@ -422,7 +501,11 @@ func init() {
 		},
 		"authtoken": {displayName: "Auth token"},
 		"skill": {
-			displayName: "Agent0 skill",
+			displayName:  "Agent0 skill",
+			documentKind: "Dash0Skill",
+			applyHelp:    "Dash0Skill (Agent0 custom skill)",
+			route:        parseRoutedCustomSkill,
+			orgLevel:     true,
 			decodeHeader: header(func(skill *dash0api.SkillDefinition) (string, string) {
 				return CustomSkillName(skill), CustomSkillKey(skill)
 			}),
@@ -453,7 +536,11 @@ func init() {
 			},
 		},
 		"awsmetricscrapeconfig": {
-			displayName: "AWS metric scrape config",
+			displayName:  "AWS metric scrape config",
+			documentKind: "Dash0AwsMetricScrapeConfig",
+			applyHelp:    "Dash0AwsMetricScrapeConfig",
+			identifier:   idLabel,
+			orgLevel:     true,
 			// The integration id is the only key: there is one config per integration.
 			decodeHeader: header(func(cfg *dash0api.AwsMetricScrapeConfigDefinition) (string, string) {
 				return dash0api.GetAwsMetricScrapeConfigName(cfg), dash0api.GetAwsMetricScrapeConfigID(cfg)
@@ -480,7 +567,10 @@ func init() {
 			},
 		},
 		"darkplanerepositorysettings": {
-			displayName: DarkplaneRepositorySettingsDisplayKind,
+			displayName:  DarkplaneRepositorySettingsDisplayKind,
+			documentKind: "DarkplaneRepositorySettings",
+			applyHelp:    "DarkplaneRepositorySettings (AutoMerge settings of a repository)",
+			identifier:   darkplaneRepositorySettingsIdentifier,
 			decodeHeader: header(func(settings *dash0api.RepositorySettingsDefinition) (string, string) {
 				return settings.Metadata.Name, dash0api.GetDarkplaneRepositorySettingsID(settings)
 			}),
@@ -519,7 +609,10 @@ func init() {
 			},
 		},
 		"generativeaievaluation": {
-			displayName: GenerativeAiEvaluationDisplayName,
+			displayName:  GenerativeAiEvaluationDisplayName,
+			documentKind: "Dash0GenerativeAiEvaluation",
+			applyHelp:    "Dash0GenerativeAiEvaluation (eval)",
+			route:        parseRoutedGenerativeAiEvaluation,
 			decodeHeader: header(func(evaluation *dash0api.GenerativeAiEvaluationDefinition) (string, string) {
 				return dash0api.GetGenerativeAiEvaluationName(evaluation), PreferredKey(evaluation)
 			}),
@@ -703,4 +796,15 @@ func applySpamFilter(ctx context.Context, apiClient dash0api.Client, doc Documen
 		// Unreachable: DetectSpamFilterAPIVersion only returns supported values or an error.
 		return nil, fmt.Errorf("unsupported spam filter apiVersion %q", apiVersion)
 	}
+}
+
+// ApplyHelpKinds lists the kinds apply accepts, one help line each.
+func ApplyHelpKinds() string {
+	var lines strings.Builder
+	for _, kind := range ValidKinds {
+		if help := kinds[kind].applyHelp; help != "" {
+			lines.WriteString("  - " + help + "\n")
+		}
+	}
+	return lines.String()
 }
