@@ -5,14 +5,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
 	"github.com/dash0hq/dash0-cli/internal/client"
 )
 
-// kindBehavior is what the CLI knows about one asset kind. Every kind in
-// ValidKinds sets every field except idOnlyDelete, and a test checks this.
+// kindBehavior is what the CLI knows about one asset kind. A test checks which
+// fields every kind in ValidKinds must set.
 type kindBehavior struct {
 	displayName string
 	// decodeHeader returns the name and the identifier that validation and
@@ -22,447 +23,539 @@ type kindBehavior struct {
 	// plan is the read diff makes instead of apply's write.
 	plan   func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error)
 	delete *DeleteBehavior
+	// documentKind is the kind as a document writes it, for messages.
+	documentKind string
+	// applyHelp is the kind's line in the apply help, or "" for a kind
+	// another line already names.
+	applyHelp string
+	// route is the parser RouteDocument routes the kind by, or nil for a kind
+	// with its own rule.
+	route routedParser
+	// identifier reads the identifier of a kind without route.
+	identifier func(probe identifierProbe, data []byte) (string, error)
+	// orgLevel kinds infer their origin without a dataset.
+	orgLevel bool
 	// idOnlyDelete is the warning `apply --since` prints before it deletes an
 	// asset its document identified by dash0.com/id alone, or nil.
 	idOnlyDelete *idOnlyDeleteWarning
 }
 
+// ValidKinds lists every normalized kind apply accepts, in the order messages
+// name them. A test checks that it matches the kinds in kinds that apply.
+var ValidKinds = []string{"dashboard", "ephemeraldashboard", "persesdashboard", "checkrule", "prometheusrule", "syntheticcheck", "slo", "view", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "signaltometrics", "sampling", "dataset", "skill", "awsmetricscrapeconfig", "generativeaievaluation"}
+
 // kinds maps every normalized kind to its behavior. Recording rules and auth
 // tokens only have a display name: apply reaches recording rules through
 // PrometheusRule, and does not accept auth tokens.
-var kinds = map[string]kindBehavior{
-	"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard, delete: dashboardDelete},
-	"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard, delete: dashboardDelete},
-	"persesdashboard": {
-		displayName: "PersesDashboard",
-		decodeHeader: header(func(perses *dash0api.PersesDashboard) (string, string) {
-			id := dash0api.GetPersesDashboardID(perses)
-			if id == "" {
-				id = perses.Metadata.Labels[dash0api.LabelOrigin]
-			}
-			return dash0api.GetPersesDashboardName(perses), id
-		}),
-		apply:  applyDashboard,
-		plan:   previewDashboard,
-		delete: dashboardDelete,
-	},
-	"checkrule": {
-		displayName: "Check rule",
-		decodeHeader: header(func(rule *dash0api.PrometheusAlertRule) (string, string) {
-			return dash0api.GetCheckRuleName(rule), idThenOrigin(rule)
-		}),
-		apply: applyCheckRule,
-		plan:  previewCheckRules,
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetCheckRule(ctx, key, dataset)
-				return CheckRuleDeletedAt(stored) != nil, err
-			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteCheckRule(ctx, key, dataset)
+var kinds map[string]kindBehavior
+
+// init builds kinds, because the behaviors read kinds back, for example to
+// infer an origin, which a package-level initializer cannot do.
+func init() {
+	kinds = map[string]kindBehavior{
+		"dashboard": {
+			displayName:  "Dashboard",
+			documentKind: "Dashboard",
+			applyHelp:    "Dashboard (or PersesDashboard CRD)",
+			route:        parseRoutedDashboard,
+			decodeHeader: dashboardHeader,
+			apply:        applyDashboard,
+			plan:         previewDashboard,
+			delete:       dashboardDelete,
+		},
+		"ephemeraldashboard": {
+			displayName:  "Ephemeral dashboard",
+			documentKind: "EphemeralDashboard",
+			applyHelp:    "EphemeralDashboard",
+			route:        parseRoutedDashboard,
+			decodeHeader: dashboardHeader,
+			apply:        applyDashboard,
+			plan:         previewDashboard,
+			delete:       dashboardDelete,
+		},
+		"persesdashboard": {
+			displayName:  "PersesDashboard",
+			documentKind: "PersesDashboard",
+			route:        parseRoutedDashboard,
+			decodeHeader: header(func(perses *dash0api.PersesDashboard) (string, string) {
+				id := dash0api.GetPersesDashboardID(perses)
+				if id == "" {
+					id = perses.Metadata.Labels[dash0api.LabelOrigin]
+				}
+				return dash0api.GetPersesDashboardName(perses), id
+			}),
+			apply:  applyDashboard,
+			plan:   previewDashboard,
+			delete: dashboardDelete,
+		},
+		"checkrule": {
+			displayName:  "Check rule",
+			documentKind: "CheckRule",
+			applyHelp:    "CheckRule (or PrometheusRule CRD with alerting rules)",
+			route:        parseRoutedCheckRule,
+			decodeHeader: header(func(rule *dash0api.PrometheusAlertRule) (string, string) {
+				return dash0api.GetCheckRuleName(rule), idThenOrigin(rule)
+			}),
+			apply: applyCheckRule,
+			plan:  previewCheckRules,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetCheckRule(ctx, key, dataset)
+					return CheckRuleDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteCheckRule(ctx, key, dataset)
+				},
 			},
 		},
-	},
-	"prometheusrule": {
-		displayName: "PrometheusRule",
-		// Only the metadata is read, which has no time.Duration fields.
-		decodeHeader: header(func(partial *struct {
-			Metadata dash0api.PrometheusRulesMetadata `json:"metadata"`
-		}) (string, string) {
-			id := partial.Metadata.Labels[dash0api.LabelID]
-			if id == "" {
-				id = partial.Metadata.Labels[dash0api.LabelOrigin]
-			}
-			return partial.Metadata.Name, id
-		}),
-		apply: applyPrometheusRule,
-		plan:  previewPrometheusRule,
-	},
-	"recordingrule": {displayName: "Recording rule", delete: recordingRuleDelete},
-	"syntheticcheck": {
-		displayName: "Synthetic check",
-		decodeHeader: header(func(check *dash0api.SyntheticCheckDefinition) (string, string) {
-			return dash0api.GetSyntheticCheckName(check), idThenOrigin(check)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			var check dash0api.SyntheticCheckDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &check); err != nil {
-				return nil, fmt.Errorf("failed to parse SyntheticCheck: %w", err)
-			}
-			result, err := ImportSyntheticCheck(ctx, apiClient, &check, dataset)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "synthetic check", AssetName: check.Metadata.Name})
-			}
-			return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
+		"prometheusrule": {
+			displayName:  "PrometheusRule",
+			documentKind: "PrometheusRule",
+			applyHelp:    "PrometheusRule CRD with recording rules",
+			route:        parseRoutedPrometheusRule,
+			// Only the metadata is read, which has no time.Duration fields.
+			decodeHeader: header(func(partial *struct {
+				Metadata dash0api.PrometheusRulesMetadata `json:"metadata"`
+			}) (string, string) {
+				id := partial.Metadata.Labels[dash0api.LabelID]
+				if id == "" {
+					id = partial.Metadata.Labels[dash0api.LabelOrigin]
+				}
+				return partial.Metadata.Name, id
+			}),
+			apply: applyPrometheusRule,
+			plan:  previewPrometheusRule,
 		},
-		plan: previewSyntheticCheck,
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetSyntheticCheck(ctx, key, dataset)
-				return SyntheticCheckDeletedAt(stored) != nil, err
+		"recordingrule": {displayName: "Recording rule", delete: recordingRuleDelete},
+		"syntheticcheck": {
+			displayName:  "Synthetic check",
+			documentKind: "SyntheticCheck",
+			applyHelp:    "SyntheticCheck",
+			route:        parseRoutedSyntheticCheck,
+			decodeHeader: header(func(check *dash0api.SyntheticCheckDefinition) (string, string) {
+				return dash0api.GetSyntheticCheckName(check), idThenOrigin(check)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				var check dash0api.SyntheticCheckDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &check); err != nil {
+					return nil, fmt.Errorf("failed to parse SyntheticCheck: %w", err)
+				}
+				result, err := ImportSyntheticCheck(ctx, apiClient, &check, dataset)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "synthetic check", AssetName: check.Metadata.Name})
+				}
+				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteSyntheticCheck(ctx, key, dataset)
-			},
-		},
-	},
-	"slo": {
-		displayName: "SLO",
-		decodeHeader: header(func(slo *dash0api.SloDefinition) (string, string) {
-			return dash0api.GetSLOName(slo), PreferredKey(slo)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			var slo dash0api.SloDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &slo); err != nil {
-				return nil, fmt.Errorf("failed to parse SLO: %w", err)
-			}
-			result, err := ImportSLO(ctx, apiClient, &slo, dataset)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "SLO", AssetName: dash0api.GetSLOName(&slo)})
-			}
-			return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
-		},
-		plan:         previewSLO,
-		idOnlyDelete: idOnlyDelete("SLO", "an SLO", "SLOs", SLOUsesOrigin),
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetSLO(ctx, key, dataset)
-				return SLODeletedAt(stored) != nil, err
-			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteSLO(ctx, key, dataset)
+			plan: previewSyntheticCheck,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetSyntheticCheck(ctx, key, dataset)
+					return SyntheticCheckDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSyntheticCheck(ctx, key, dataset)
+				},
 			},
 		},
-	},
-	"view": {
-		displayName: "View",
-		decodeHeader: header(func(view *dash0api.ViewDefinition) (string, string) {
-			return dash0api.GetViewName(view), idThenOrigin(view)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			var view dash0api.ViewDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &view); err != nil {
-				return nil, fmt.Errorf("failed to parse View: %w", err)
-			}
-			result, err := ImportView(ctx, apiClient, &view, dataset)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "view", AssetName: view.Metadata.Name})
-			}
-			return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
-		},
-		plan: previewView,
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetView(ctx, key, dataset)
-				return ViewDeletedAt(stored) != nil, err
+		"slo": {
+			displayName:  "SLO",
+			documentKind: "SLO",
+			applyHelp:    "SLO",
+			route:        parseRoutedSLO,
+			decodeHeader: header(func(slo *dash0api.SloDefinition) (string, string) {
+				return dash0api.GetSLOName(slo), PreferredKey(slo)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				var slo dash0api.SloDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &slo); err != nil {
+					return nil, fmt.Errorf("failed to parse SLO: %w", err)
+				}
+				result, err := ImportSLO(ctx, apiClient, &slo, dataset)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "SLO", AssetName: dash0api.GetSLOName(&slo)})
+				}
+				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteView(ctx, key, dataset)
-			},
-		},
-	},
-	"spamfilter": {
-		displayName: "Spam filter",
-		// The metadata is the same in v1alpha1 and v1alpha2, so the v1alpha1
-		// type reads the header of both.
-		decodeHeader: header(func(filter *dash0api.SpamFilter) (string, string) {
-			return dash0api.GetSpamFilterName(filter), dash0api.GetSpamFilterID(filter)
-		}),
-		apply:        applySpamFilter,
-		plan:         previewSpamFilter,
-		idOnlyDelete: idOnlyDelete("spam filter", "a spam filter", "spam filters", SpamFilterUsesOrigin),
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				_, err := apiClient.GetSpamFilter(ctx, key, dataset)
-				return false, err
-			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteSpamFilter(ctx, key, dataset)
+			plan:         previewSLO,
+			idOnlyDelete: idOnlyDelete("SLO", "an SLO", "SLOs", SLOUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetSLO(ctx, key, dataset)
+					return SLODeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSLO(ctx, key, dataset)
+				},
 			},
 		},
-	},
-	"notificationchannel": {
-		displayName: "Notification channel",
-		decodeHeader: header(func(channel *dash0api.NotificationChannelDefinition) (string, string) {
-			id := dash0api.GetNotificationChannelID(channel)
-			if id == "" {
-				id = dash0api.GetNotificationChannelOrigin(channel)
-			}
-			return dash0api.GetNotificationChannelName(channel), id
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
-			var channel dash0api.NotificationChannelDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &channel); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0NotificationChannel: %w", err)
-			}
-			result, err := ImportNotificationChannel(ctx, apiClient, &channel)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "notification channel", AssetName: dash0api.GetNotificationChannelName(&channel)})
-			}
-			return []AppliedAsset{{Kind: "Dash0NotificationChannel", ImportResult: result}}, nil
-		},
-		plan: previewNotificationChannel,
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
-				_, err := apiClient.GetNotificationChannel(ctx, key)
-				return false, err
+		"view": {
+			displayName:  "View",
+			documentKind: "View",
+			applyHelp:    "View",
+			route:        parseRoutedView,
+			decodeHeader: header(func(view *dash0api.ViewDefinition) (string, string) {
+				return dash0api.GetViewName(view), idThenOrigin(view)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				var view dash0api.ViewDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &view); err != nil {
+					return nil, fmt.Errorf("failed to parse View: %w", err)
+				}
+				result, err := ImportView(ctx, apiClient, &view, dataset)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "view", AssetName: view.Metadata.Name})
+				}
+				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
-				return apiClient.DeleteNotificationChannel(ctx, key)
+			plan: previewView,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetView(ctx, key, dataset)
+					return ViewDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteView(ctx, key, dataset)
+				},
 			},
 		},
-	},
-	"timeseriesaggregation": {
-		displayName: "Time series aggregation",
-		decodeHeader: header(func(aggregation *dash0api.TimeSeriesAggregationDefinition) (string, string) {
-			return dash0api.GetTimeSeriesAggregationName(aggregation), GetTimeSeriesAggregationOrigin(aggregation)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			var aggregation dash0api.TimeSeriesAggregationDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &aggregation); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0TimeSeriesAggregation: %w", err)
-			}
-			result, err := ImportTimeSeriesAggregation(ctx, apiClient, &aggregation, dataset)
-			if err != nil {
-				// The cross-dataset collision carries its own explanation.
-				if IsTimeSeriesAggregationWrongDataset(err) {
+		"spamfilter": {
+			displayName:  "Spam filter",
+			documentKind: "Dash0SpamFilter",
+			applyHelp:    "Dash0SpamFilter",
+			route:        parseRoutedSpamFilter,
+			// The metadata is the same in v1alpha1 and v1alpha2, so the v1alpha1
+			// type reads the header of both.
+			decodeHeader: header(func(filter *dash0api.SpamFilter) (string, string) {
+				return dash0api.GetSpamFilterName(filter), dash0api.GetSpamFilterID(filter)
+			}),
+			apply:        applySpamFilter,
+			plan:         previewSpamFilter,
+			idOnlyDelete: idOnlyDelete("spam filter", "a spam filter", "spam filters", SpamFilterUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					_, err := apiClient.GetSpamFilter(ctx, key, dataset)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSpamFilter(ctx, key, dataset)
+				},
+			},
+		},
+		"notificationchannel": {
+			displayName:  "Notification channel",
+			documentKind: "Dash0NotificationChannel",
+			applyHelp:    "Dash0NotificationChannel",
+			route:        parseRoutedNotificationChannel,
+			orgLevel:     true,
+			decodeHeader: header(func(channel *dash0api.NotificationChannelDefinition) (string, string) {
+				id := dash0api.GetNotificationChannelID(channel)
+				if id == "" {
+					id = dash0api.GetNotificationChannelOrigin(channel)
+				}
+				return dash0api.GetNotificationChannelName(channel), id
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+				var channel dash0api.NotificationChannelDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &channel); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0NotificationChannel: %w", err)
+				}
+				result, err := ImportNotificationChannel(ctx, apiClient, &channel)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "notification channel", AssetName: dash0api.GetNotificationChannelName(&channel)})
+				}
+				return []AppliedAsset{{Kind: "Dash0NotificationChannel", ImportResult: result}}, nil
+			},
+			plan: previewNotificationChannel,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
+					_, err := apiClient.GetNotificationChannel(ctx, key)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteNotificationChannel(ctx, key)
+				},
+			},
+		},
+		"timeseriesaggregation": {
+			displayName:  "Time series aggregation",
+			documentKind: "Dash0TimeSeriesAggregation",
+			applyHelp:    "Dash0TimeSeriesAggregation",
+			route:        parseRoutedTimeSeriesAggregation,
+			decodeHeader: header(func(aggregation *dash0api.TimeSeriesAggregationDefinition) (string, string) {
+				return dash0api.GetTimeSeriesAggregationName(aggregation), GetTimeSeriesAggregationOrigin(aggregation)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				var aggregation dash0api.TimeSeriesAggregationDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &aggregation); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0TimeSeriesAggregation: %w", err)
+				}
+				result, err := ImportTimeSeriesAggregation(ctx, apiClient, &aggregation, dataset)
+				if err != nil {
+					// The cross-dataset collision carries its own explanation.
+					if IsTimeSeriesAggregationWrongDataset(err) {
+						return nil, err
+					}
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "time series aggregation", AssetName: dash0api.GetTimeSeriesAggregationName(&aggregation)})
+				}
+				return []AppliedAsset{{Kind: "Dash0TimeSeriesAggregation", ImportResult: result}}, nil
+			},
+			plan: previewTimeSeriesAggregation,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetTimeSeriesAggregation(ctx, key, dataset)
+					return TimeSeriesAggregationDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteTimeSeriesAggregation(ctx, key, dataset)
+				},
+				WrongDataset: wrongDataset(IsTimeSeriesAggregationWrongDataset, WrapTimeSeriesAggregationWrongDataset),
+			},
+		},
+		"signaltometrics": {
+			displayName:  SignalToMetricsRuleDisplayKind,
+			documentKind: "Dash0SignalToMetrics",
+			applyHelp:    "Dash0SignalToMetrics (signal-to-metrics rule)",
+			route:        parseRoutedSignalToMetricsRule,
+			decodeHeader: header(func(rule *dash0api.SignalToMetricsDefinition) (string, string) {
+				return dash0api.GetSignalToMetricsName(rule), SignalToMetricsRuleKey(rule)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				var rule dash0api.SignalToMetricsDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &rule); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0SignalToMetrics: %w", err)
+				}
+				result, err := ImportSignalToMetricsRule(ctx, apiClient, &rule, dataset)
+				if err != nil {
+					// The cross-dataset collision carries its own explanation.
+					if IsSignalToMetricsRuleWrongDataset(err) {
+						return nil, err
+					}
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "signal-to-metrics rule", AssetName: dash0api.GetSignalToMetricsName(&rule)})
+				}
+				return []AppliedAsset{{Kind: "Dash0SignalToMetrics", ImportResult: result}}, nil
+			},
+			plan:         previewSignalToMetricsRule,
+			idOnlyDelete: idOnlyDelete("signal-to-metrics rule", "a signal-to-metrics rule", "signal-to-metrics rules", SignalToMetricsRuleUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetSignalToMetrics(ctx, key, dataset)
+					return SignalToMetricsRuleDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSignalToMetrics(ctx, key, dataset)
+				},
+				WrongDataset: wrongDataset(IsSignalToMetricsRuleWrongDataset, WrapSignalToMetricsRuleWrongDataset),
+			},
+		},
+		"sampling": {
+			displayName:  SamplingRuleDisplayKind,
+			documentKind: "Dash0Sampling",
+			applyHelp:    "Dash0Sampling (sampling rule)",
+			route:        parseRoutedSamplingRule,
+			decodeHeader: header(func(rule *dash0api.SamplingDefinition) (string, string) {
+				return dash0api.GetSamplingRuleName(rule), SamplingRuleKey(rule)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				rule, err := ParseSamplingRule(doc.Raw)
+				if err != nil {
 					return nil, err
 				}
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "time series aggregation", AssetName: dash0api.GetTimeSeriesAggregationName(&aggregation)})
-			}
-			return []AppliedAsset{{Kind: "Dash0TimeSeriesAggregation", ImportResult: result}}, nil
-		},
-		plan: previewTimeSeriesAggregation,
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetTimeSeriesAggregation(ctx, key, dataset)
-				return TimeSeriesAggregationDeletedAt(stored) != nil, err
+				result, err := ImportSamplingRule(ctx, apiClient, rule, dataset)
+				if err != nil {
+					// The cross-dataset collision carries its own explanation.
+					if IsSamplingRuleWrongDataset(err) {
+						return nil, err
+					}
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "sampling rule", AssetName: dash0api.GetSamplingRuleName(rule)})
+				}
+				for _, warning := range result.Warnings {
+					fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+				}
+				return []AppliedAsset{{Kind: "Dash0Sampling", ImportResult: result}}, nil
 			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteTimeSeriesAggregation(ctx, key, dataset)
+			plan:         previewSamplingRule,
+			idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					_, err := apiClient.GetSamplingRule(ctx, key, dataset)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteSamplingRule(ctx, key, dataset)
+				},
+				WrongDataset:       wrongDataset(IsSamplingRuleWrongDataset, WrapSamplingRuleWrongDataset),
+				AgentModeForceNote: SamplingRuleDeleteNote,
 			},
-			WrongDataset: wrongDataset(IsTimeSeriesAggregationWrongDataset, WrapTimeSeriesAggregationWrongDataset),
 		},
-	},
-	"signaltometrics": {
-		displayName: SignalToMetricsRuleDisplayKind,
-		decodeHeader: header(func(rule *dash0api.SignalToMetricsDefinition) (string, string) {
-			return dash0api.GetSignalToMetricsName(rule), SignalToMetricsRuleKey(rule)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			var rule dash0api.SignalToMetricsDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &rule); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0SignalToMetrics: %w", err)
-			}
-			result, err := ImportSignalToMetricsRule(ctx, apiClient, &rule, dataset)
-			if err != nil {
-				// The cross-dataset collision carries its own explanation.
-				if IsSignalToMetricsRuleWrongDataset(err) {
+		"team": {
+			displayName:  "Team",
+			documentKind: "Dash0Team",
+			applyHelp:    "Dash0Team",
+			route:        parseRoutedTeam,
+			orgLevel:     true,
+			decodeHeader: header(func(team *dash0api.TeamDefinitionV1Alpha1) (string, string) {
+				name := dash0api.GetTeamDisplayName(team)
+				if name == "" {
+					name = dash0api.GetTeamName(team)
+				}
+				return name, PreferredKey(team)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+				var team dash0api.TeamDefinitionV1Alpha1
+				if err := dash0yaml.Unmarshal(doc.Raw, &team); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0Team: %w", err)
+				}
+				result, err := ImportTeam(ctx, apiClient, &team)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "team", AssetName: dash0api.GetTeamDisplayName(&team)})
+				}
+				return []AppliedAsset{{Kind: "Dash0Team", ImportResult: result}}, nil
+			},
+			plan:         previewTeam,
+			idOnlyDelete: idOnlyDelete("team", "a team", "teams", TeamUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
+					_, err := apiClient.GetTeam(ctx, key)
+					return false, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteTeam(ctx, key)
+				},
+			},
+		},
+		"dataset": {
+			displayName:  "Dataset",
+			documentKind: "Dash0Dataset",
+			applyHelp:    "Dash0Dataset",
+			identifier:   datasetIdentifier,
+			orgLevel:     true,
+			decodeHeader: header(func(dataset *dash0api.DatasetDefinition) (string, string) {
+				return dash0api.GetDatasetName(dataset), dash0api.GetDatasetID(dataset)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+				var dataset dash0api.DatasetDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &dataset); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0Dataset: %w", err)
+				}
+				result, err := ImportDataset(ctx, apiClient, &dataset)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{
+						AssetType: "dataset",
+						AssetID:   dash0api.GetDatasetID(&dataset),
+						AssetName: dash0api.GetDatasetName(&dataset),
+					})
+				}
+				return []AppliedAsset{{Kind: "Dash0Dataset", ImportResult: result}}, nil
+			},
+			plan: previewDataset,
+			delete: &DeleteBehavior{
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteDataset(ctx, key)
+				},
+				AgentModeForceNote: DatasetSoftDeleteNote,
+			},
+		},
+		"authtoken": {displayName: "Auth token"},
+		"skill": {
+			displayName:  "Agent0 skill",
+			documentKind: "Dash0Skill",
+			applyHelp:    "Dash0Skill (Agent0 custom skill)",
+			route:        parseRoutedCustomSkill,
+			orgLevel:     true,
+			decodeHeader: header(func(skill *dash0api.SkillDefinition) (string, string) {
+				return CustomSkillName(skill), CustomSkillKey(skill)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+				var skill dash0api.SkillDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &skill); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0Skill: %w", err)
+				}
+				name := CustomSkillName(&skill)
+				result, err := ImportCustomSkill(ctx, apiClient, &skill)
+				if err != nil {
+					if explained := ExplainCustomSkillError(err, name); explained != nil {
+						return nil, explained
+					}
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "Agent0 skill", AssetName: name})
+				}
+				return []AppliedAsset{{Kind: "Dash0Skill", ImportResult: result}}, nil
+			},
+			plan: previewCustomSkill,
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
+					stored, err := apiClient.GetCustomSkill(ctx, key)
+					return CustomSkillDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteCustomSkill(ctx, key)
+				},
+			},
+		},
+		"awsmetricscrapeconfig": {
+			displayName:  "AWS metric scrape config",
+			documentKind: "Dash0AwsMetricScrapeConfig",
+			applyHelp:    "Dash0AwsMetricScrapeConfig",
+			identifier:   idLabel,
+			orgLevel:     true,
+			// The integration id is the only key: there is one config per integration.
+			decodeHeader: header(func(cfg *dash0api.AwsMetricScrapeConfigDefinition) (string, string) {
+				return dash0api.GetAwsMetricScrapeConfigName(cfg), dash0api.GetAwsMetricScrapeConfigID(cfg)
+			}),
+			// Organization-level: the integration decides the dataset.
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+				cfg, _, err := ParseAwsMetricScrapeConfig(doc.Raw)
+				if err != nil {
 					return nil, err
 				}
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "signal-to-metrics rule", AssetName: dash0api.GetSignalToMetricsName(&rule)})
-			}
-			return []AppliedAsset{{Kind: "Dash0SignalToMetrics", ImportResult: result}}, nil
-		},
-		plan:         previewSignalToMetricsRule,
-		idOnlyDelete: idOnlyDelete("signal-to-metrics rule", "a signal-to-metrics rule", "signal-to-metrics rules", SignalToMetricsRuleUsesOrigin),
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetSignalToMetrics(ctx, key, dataset)
-				return SignalToMetricsRuleDeletedAt(stored) != nil, err
-			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteSignalToMetrics(ctx, key, dataset)
-			},
-			WrongDataset: wrongDataset(IsSignalToMetricsRuleWrongDataset, WrapSignalToMetricsRuleWrongDataset),
-		},
-	},
-	"sampling": {
-		displayName: SamplingRuleDisplayKind,
-		decodeHeader: header(func(rule *dash0api.SamplingDefinition) (string, string) {
-			return dash0api.GetSamplingRuleName(rule), SamplingRuleKey(rule)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			rule, err := ParseSamplingRule(doc.Raw)
-			if err != nil {
-				return nil, err
-			}
-			result, err := ImportSamplingRule(ctx, apiClient, rule, dataset)
-			if err != nil {
-				// The cross-dataset collision carries its own explanation.
-				if IsSamplingRuleWrongDataset(err) {
-					return nil, err
+				result, err := ImportAwsMetricScrapeConfig(ctx, apiClient, cfg, doc.ID)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "AWS integration", AssetID: doc.ID})
 				}
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "sampling rule", AssetName: dash0api.GetSamplingRuleName(rule)})
-			}
-			for _, warning := range result.Warnings {
-				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
-			}
-			return []AppliedAsset{{Kind: "Dash0Sampling", ImportResult: result}}, nil
-		},
-		plan:         previewSamplingRule,
-		idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				_, err := apiClient.GetSamplingRule(ctx, key, dataset)
-				return false, err
+				return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
 			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteSamplingRule(ctx, key, dataset)
-			},
-			WrongDataset:       wrongDataset(IsSamplingRuleWrongDataset, WrapSamplingRuleWrongDataset),
-			AgentModeForceNote: SamplingRuleDeleteNote,
-		},
-	},
-	"team": {
-		displayName: "Team",
-		decodeHeader: header(func(team *dash0api.TeamDefinitionV1Alpha1) (string, string) {
-			name := dash0api.GetTeamDisplayName(team)
-			if name == "" {
-				name = dash0api.GetTeamName(team)
-			}
-			return name, PreferredKey(team)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
-			var team dash0api.TeamDefinitionV1Alpha1
-			if err := dash0yaml.Unmarshal(doc.Raw, &team); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0Team: %w", err)
-			}
-			result, err := ImportTeam(ctx, apiClient, &team)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "team", AssetName: dash0api.GetTeamDisplayName(&team)})
-			}
-			return []AppliedAsset{{Kind: "Dash0Team", ImportResult: result}}, nil
-		},
-		plan:         previewTeam,
-		idOnlyDelete: idOnlyDelete("team", "a team", "teams", TeamUsesOrigin),
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
-				_, err := apiClient.GetTeam(ctx, key)
-				return false, err
-			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
-				return apiClient.DeleteTeam(ctx, key)
+			plan: previewAwsMetricScrapeConfig,
+			delete: &DeleteBehavior{
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					return apiClient.DeleteAwsMetricScrapeConfig(ctx, key)
+				},
 			},
 		},
-	},
-	"dataset": {
-		displayName: "Dataset",
-		decodeHeader: header(func(dataset *dash0api.DatasetDefinition) (string, string) {
-			return dash0api.GetDatasetName(dataset), dash0api.GetDatasetID(dataset)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
-			var dataset dash0api.DatasetDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &dataset); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0Dataset: %w", err)
-			}
-			result, err := ImportDataset(ctx, apiClient, &dataset)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{
-					AssetType: "dataset",
-					AssetID:   dash0api.GetDatasetID(&dataset),
-					AssetName: dash0api.GetDatasetName(&dataset),
-				})
-			}
-			return []AppliedAsset{{Kind: "Dash0Dataset", ImportResult: result}}, nil
-		},
-		plan: previewDataset,
-		delete: &DeleteBehavior{
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
-				return apiClient.DeleteDataset(ctx, key)
-			},
-			AgentModeForceNote: DatasetSoftDeleteNote,
-		},
-	},
-	"authtoken": {displayName: "Auth token"},
-	"skill": {
-		displayName: "Agent0 skill",
-		decodeHeader: header(func(skill *dash0api.SkillDefinition) (string, string) {
-			return CustomSkillName(skill), CustomSkillKey(skill)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
-			var skill dash0api.SkillDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &skill); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0Skill: %w", err)
-			}
-			name := CustomSkillName(&skill)
-			result, err := ImportCustomSkill(ctx, apiClient, &skill)
-			if err != nil {
-				if explained := ExplainCustomSkillError(err, name); explained != nil {
-					return nil, explained
+		"generativeaievaluation": {
+			displayName:  GenerativeAiEvaluationDisplayName,
+			documentKind: "Dash0GenerativeAiEvaluation",
+			applyHelp:    "Dash0GenerativeAiEvaluation (eval)",
+			route:        parseRoutedGenerativeAiEvaluation,
+			decodeHeader: header(func(evaluation *dash0api.GenerativeAiEvaluationDefinition) (string, string) {
+				return dash0api.GetGenerativeAiEvaluationName(evaluation), PreferredKey(evaluation)
+			}),
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+				var evaluation dash0api.GenerativeAiEvaluationDefinition
+				if err := dash0yaml.Unmarshal(doc.Raw, &evaluation); err != nil {
+					return nil, fmt.Errorf("failed to parse Dash0GenerativeAiEvaluation: %w", err)
 				}
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "Agent0 skill", AssetName: name})
-			}
-			return []AppliedAsset{{Kind: "Dash0Skill", ImportResult: result}}, nil
-		},
-		plan: previewCustomSkill,
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) (bool, error) {
-				stored, err := apiClient.GetCustomSkill(ctx, key)
-				return CustomSkillDeletedAt(stored) != nil, err
-			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
-				return apiClient.DeleteCustomSkill(ctx, key)
-			},
-		},
-	},
-	"awsmetricscrapeconfig": {
-		displayName: "AWS metric scrape config",
-		// The integration id is the only key: there is one config per integration.
-		decodeHeader: header(func(cfg *dash0api.AwsMetricScrapeConfigDefinition) (string, string) {
-			return dash0api.GetAwsMetricScrapeConfigName(cfg), dash0api.GetAwsMetricScrapeConfigID(cfg)
-		}),
-		// Organization-level: the integration decides the dataset.
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
-			cfg, _, err := ParseAwsMetricScrapeConfig(doc.Raw)
-			if err != nil {
-				return nil, err
-			}
-			result, err := ImportAwsMetricScrapeConfig(ctx, apiClient, cfg, doc.ID)
-			if err != nil {
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "AWS integration", AssetID: doc.ID})
-			}
-			return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
-		},
-		plan: previewAwsMetricScrapeConfig,
-		delete: &DeleteBehavior{
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
-				return apiClient.DeleteAwsMetricScrapeConfig(ctx, key)
-			},
-		},
-	},
-	"generativeaievaluation": {
-		displayName: GenerativeAiEvaluationDisplayName,
-		decodeHeader: header(func(evaluation *dash0api.GenerativeAiEvaluationDefinition) (string, string) {
-			return dash0api.GetGenerativeAiEvaluationName(evaluation), PreferredKey(evaluation)
-		}),
-		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
-			var evaluation dash0api.GenerativeAiEvaluationDefinition
-			if err := dash0yaml.Unmarshal(doc.Raw, &evaluation); err != nil {
-				return nil, fmt.Errorf("failed to parse Dash0GenerativeAiEvaluation: %w", err)
-			}
-			name := dash0api.GetGenerativeAiEvaluationName(&evaluation)
-			result, err := ImportGenerativeAiEvaluation(ctx, apiClient, &evaluation, dataset)
-			if err != nil {
-				if explained := ExplainGenerativeAiEvaluationError(err, name); explained != nil {
-					return nil, explained
+				name := dash0api.GetGenerativeAiEvaluationName(&evaluation)
+				result, err := ImportGenerativeAiEvaluation(ctx, apiClient, &evaluation, dataset)
+				if err != nil {
+					if explained := ExplainGenerativeAiEvaluationError(err, name); explained != nil {
+						return nil, explained
+					}
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "eval", AssetName: name})
 				}
-				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "eval", AssetName: name})
-			}
-			return []AppliedAsset{{Kind: "Dash0GenerativeAiEvaluation", ImportResult: result}}, nil
-		},
-		plan:         previewGenerativeAiEvaluation,
-		idOnlyDelete: idOnlyDelete("eval", "an eval", "evals", GenerativeAiEvaluationUsesOrigin),
-		delete: &DeleteBehavior{
-			Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
-				stored, err := apiClient.GetGenerativeAiEvaluation(ctx, key, dataset)
-				return GenerativeAiEvaluationDeletedAt(stored) != nil, err
+				return []AppliedAsset{{Kind: "Dash0GenerativeAiEvaluation", ImportResult: result}}, nil
 			},
-			Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
-				return apiClient.DeleteGenerativeAiEvaluation(ctx, key, dataset)
+			plan:         previewGenerativeAiEvaluation,
+			idOnlyDelete: idOnlyDelete("eval", "an eval", "evals", GenerativeAiEvaluationUsesOrigin),
+			delete: &DeleteBehavior{
+				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
+					stored, err := apiClient.GetGenerativeAiEvaluation(ctx, key, dataset)
+					return GenerativeAiEvaluationDeletedAt(stored) != nil, err
+				},
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) error {
+					return apiClient.DeleteGenerativeAiEvaluation(ctx, key, dataset)
+				},
 			},
 		},
-	},
+	}
 }
 
 // AppliedAsset is one asset that apply created, updated, or restored. Kind is
@@ -615,4 +708,15 @@ func applySpamFilter(ctx context.Context, apiClient dash0api.Client, doc Documen
 		// Unreachable: DetectSpamFilterAPIVersion only returns supported values or an error.
 		return nil, fmt.Errorf("unsupported spam filter apiVersion %q", apiVersion)
 	}
+}
+
+// ApplyHelpKinds lists the kinds apply accepts, one help line each.
+func ApplyHelpKinds() string {
+	var lines strings.Builder
+	for _, kind := range ValidKinds {
+		if help := kinds[kind].applyHelp; help != "" {
+			lines.WriteString("  - " + help + "\n")
+		}
+	}
+	return lines.String()
 }

@@ -80,18 +80,24 @@ func ExtractIdentifier(data []byte) (string, error) {
 		return identity.Origin, nil
 	}
 
-	switch kind {
-	case "dataset":
-		// The client's own helper, so spec.slug wins over the label exactly as it
-		// does on create, update, and apply.
-		var dataset dash0api.DatasetDefinition
-		if err := dash0yaml.Unmarshal(data, &dataset); err != nil {
-			return "", fmt.Errorf("failed to extract identifier: %w", err)
-		}
-		return dash0api.GetDatasetID(&dataset), nil
-	default:
-		return probe.label("dash0.com/id"), nil
+	if identifier := kinds[kind].identifier; identifier != nil {
+		return identifier(probe, data)
 	}
+	return probe.label("dash0.com/id"), nil
+}
+
+// datasetIdentifier uses the client's own helper, so spec.slug wins over the
+// label exactly as it does on create, update, and apply.
+func datasetIdentifier(_ identifierProbe, data []byte) (string, error) {
+	var dataset dash0api.DatasetDefinition
+	if err := dash0yaml.Unmarshal(data, &dataset); err != nil {
+		return "", fmt.Errorf("failed to extract identifier: %w", err)
+	}
+	return dash0api.GetDatasetID(&dataset), nil
+}
+
+func idLabel(probe identifierProbe, _ []byte) (string, error) {
+	return probe.label("dash0.com/id"), nil
 }
 
 // ExtractDeleteFallbacks returns the other keys --since may have to delete a

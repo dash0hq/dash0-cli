@@ -56,24 +56,7 @@ Each document must have a "kind" field specifying the asset type. Use '-f -' to 
 When a directory is specified, all .yaml and .yml files are discovered recursively. Hidden files and directories (starting with '.') are skipped. All documents are validated before any are applied; if any document fails validation, no changes are made.
 
 Supported asset types:
-  - Dashboard (or PersesDashboard CRD)
-  - EphemeralDashboard
-  - CheckRule (or PrometheusRule CRD with alerting rules)
-  - PrometheusRule CRD with recording rules
-  - SyntheticCheck
-  - SLO
-  - View
-  - Dash0SpamFilter
-  - Dash0NotificationChannel
-  - Dash0Team
-  - Dash0TimeSeriesAggregation
-  - Dash0SignalToMetrics (signal-to-metrics rule)
-  - Dash0Sampling (sampling rule)
-  - Dash0Dataset
-  - Dash0Skill (Agent0 custom skill)
-  - Dash0AwsMetricScrapeConfig
-  - Dash0GenerativeAiEvaluation (eval)
-
+` + asset.ApplyHelpKinds() + `
 A PrometheusRule CRD that mixes alerting and recording rules is dispatched to both endpoints; alerting rules become check rules and recording rules become a recording rule.
 
 If an asset exists, it will be updated. If it doesn't exist, it will be created.
