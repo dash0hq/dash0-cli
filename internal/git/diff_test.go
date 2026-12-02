@@ -526,12 +526,14 @@ func TestDiff_InferredOriginUsesTheRunDataset(t *testing.T) {
 	assert.Contains(t, snap.Identifiers, IdentifierKey{Kind: "team", Identifier: asset.InferOrigin("team", "backend", "")})
 }
 
-// A dataset without a slug and an AWS metric scrape config without an id have
-// no inferred origin, so --since still cannot tell which asset they were.
+// A dataset without a slug, an AWS metric scrape config without an id, and
+// AutoMerge settings that name no repository have no inferred origin, so
+// --since still cannot tell which asset they were.
 func TestDiff_KindsWithoutAnInferredOriginStillFailWithoutAnIdentifier(t *testing.T) {
 	for _, document := range []string{
 		"apiVersion: dash0.com/v1alpha1\nkind: Dash0Dataset\nmetadata:\n  name: Staging\n",
 		"apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n  name: prod\nspec:\n  namespaces: []\n",
+		"apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n  labels:\n    team: platform\nspec:\n  botMode: auto_approve\n",
 	} {
 		before := newSnapshot()
 		require.NoError(t, ingestDocuments(&before, "a.yaml", []byte(document), nil))

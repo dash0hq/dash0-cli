@@ -2,6 +2,7 @@ package asset
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,14 @@ import (
 
 // DarkplaneRepositorySettingsKind is the kind of an AutoMerge repository settings document.
 const DarkplaneRepositorySettingsKind = "DarkplaneRepositorySettings"
+
+// DarkplaneRepositorySettingsDisplayKind is the name commands show for the kind.
+const DarkplaneRepositorySettingsDisplayKind = "AutoMerge settings"
+
+// ErrDarkplaneRepositorySettingsMissingTarget is returned for a document that names no repository.
+var ErrDarkplaneRepositorySettingsMissingTarget = errors.New(
+	`DarkplaneRepositorySettings requires metadata.labels["dash0.com/id"] or metadata.name: they name the repository, by its id or its owner/repo slug, whose AutoMerge settings the document replaces`,
+)
 
 // Limits the API enforces on path rules.
 const (
@@ -273,4 +282,127 @@ func CheckDarkplaneRepositorySettingsKeepsProtectedRules(raw []byte, stored dash
 		return nil
 	}
 	return fmt.Errorf("spec.pathRules is missing, and the repository has %d protected path rule(s) that this update would remove: export the current settings with 'get -o yaml' and edit that, or set 'pathRules: []' to remove every path rule", protected)
+}
+
+// DarkplaneRepositoryRef names a repository by its owner/repo slug or by its id.
+type DarkplaneRepositoryRef struct {
+	ID   string
+	Slug string
+}
+
+func (r DarkplaneRepositoryRef) String() string {
+	if r.Slug != "" {
+		return r.Slug
+	}
+	return r.ID
+}
+
+// ParseDarkplaneRepositoryRef reads a slug when the value has a slash. Repository ids never do.
+func ParseDarkplaneRepositoryRef(value string) DarkplaneRepositoryRef {
+	value = strings.TrimSpace(value)
+	if strings.Contains(value, "/") {
+		return DarkplaneRepositoryRef{Slug: value}
+	}
+	return DarkplaneRepositoryRef{ID: value}
+}
+
+// DarkplaneRepositorySettingsTarget returns the repository a document names: its dash0.com/id
+// label, else its metadata.name. It returns false when the document names neither.
+func DarkplaneRepositorySettingsTarget(settings *dash0api.RepositorySettingsDefinition) (DarkplaneRepositoryRef, bool) {
+	if id := dash0api.GetDarkplaneRepositorySettingsID(settings); id != "" {
+		return DarkplaneRepositoryRef{ID: id}, true
+	}
+	if ref := ParseDarkplaneRepositoryRef(settings.Metadata.Name); ref.String() != "" {
+		return ref, true
+	}
+	return DarkplaneRepositoryRef{}, false
+}
+
+// ResolveDarkplaneRepositoryID returns the id of the repository ref names, looking a slug up.
+func ResolveDarkplaneRepositoryID(ctx context.Context, apiClient dash0api.Client, ref DarkplaneRepositoryRef) (string, error) {
+	if ref.ID != "" {
+		return ref.ID, nil
+	}
+	repository, err := apiClient.FindDarkplaneRepository(ctx, ref.Slug)
+	if err != nil {
+		return "", err
+	}
+	return dash0api.GetDarkplaneRepositoryID(repository), nil
+}
+
+// PlanDarkplaneRepositorySettings reads the stored settings that ImportDarkplaneRepositorySettings
+// would replace, and runs every check that needs them. The CLI cannot add a repository, so an
+// unknown one fails, and the write is always an update. raw is the document as written, which
+// the protected-rules check reads to tell a missing spec.pathRules from an empty one.
+func PlanDarkplaneRepositorySettings(
+	ctx context.Context,
+	apiClient dash0api.Client,
+	raw []byte,
+	settings *dash0api.RepositorySettingsDefinition,
+	ref DarkplaneRepositoryRef,
+) (ImportPlan, error) {
+	repositoryID, before, err := readDarkplaneRepositorySettings(ctx, apiClient, raw, settings, ref)
+	if err != nil {
+		return ImportPlan{}, err
+	}
+	return ImportPlan{Key: repositoryID, Action: ActionUpdated, Before: before, Proposed: settings}, nil
+}
+
+// ImportDarkplaneRepositorySettings replaces the AutoMerge settings of the repository ref names.
+func ImportDarkplaneRepositorySettings(
+	ctx context.Context,
+	apiClient dash0api.Client,
+	raw []byte,
+	settings *dash0api.RepositorySettingsDefinition,
+	ref DarkplaneRepositoryRef,
+) (ImportResult, error) {
+	repositoryID, before, err := readDarkplaneRepositorySettings(ctx, apiClient, raw, settings, ref)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	after, err := apiClient.UpdateDarkplaneRepositorySettings(ctx, repositoryID, settings)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	return ImportResult{
+		Name:   before.Metadata.Name,
+		ID:     repositoryID,
+		Action: ActionUpdated,
+		Before: before,
+		After:  after,
+	}, nil
+}
+
+func readDarkplaneRepositorySettings(
+	ctx context.Context,
+	apiClient dash0api.Client,
+	raw []byte,
+	settings *dash0api.RepositorySettingsDefinition,
+	ref DarkplaneRepositoryRef,
+) (string, *dash0api.RepositorySettingsDefinition, error) {
+	repositoryID, err := ResolveDarkplaneRepositoryID(ctx, apiClient, ref)
+	if err != nil {
+		return "", nil, err
+	}
+	if fileID := dash0api.GetDarkplaneRepositorySettingsID(settings); fileID != "" && fileID != repositoryID {
+		return "", nil, fmt.Errorf("repository %s has id %s, but the file's dash0.com/id label is %s", ref, repositoryID, fileID)
+	}
+	before, err := apiClient.GetDarkplaneRepositorySettings(ctx, repositoryID)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := CheckDarkplaneRepositorySettingsKeepsProtectedRules(raw, before.Spec); err != nil {
+		return "", nil, err
+	}
+	return repositoryID, before, nil
+}
+
+// ExplainDarkplaneRepositorySettingsError explains the superseded-version rejection, which the
+// API reports as a plain 400. It returns nil for any other error.
+func ExplainDarkplaneRepositorySettingsError(err error, ref DarkplaneRepositoryRef) error {
+	var apiErr *dash0api.APIError
+	if errors.As(err, &apiErr) && strings.Contains(strings.ToLower(apiErr.Message+apiErr.Body), "superseded") {
+		return fmt.Errorf("the AutoMerge settings of %s changed since they were read: run 'get -o yaml' again and redo your edit, or remove metadata.labels[\"dash0.com/version\"] to overwrite them", ref)
+	}
+	return nil
 }

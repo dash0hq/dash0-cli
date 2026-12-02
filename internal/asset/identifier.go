@@ -47,6 +47,7 @@ type identifierProbe struct {
 //   - every other routed kind: dash0.com/id, then dash0.com/origin
 //   - Dash0Dataset: spec.slug, then dash0.com/id
 //   - Dash0AwsMetricScrapeConfig: dash0.com/id
+//   - DarkplaneRepositorySettings: dash0.com/id, then metadata.name (the owner/repo slug)
 //
 // The kinds RouteDocument routes read the id first, as apply does, so --since
 // deletes where apply wrote. For the other kinds, a fallback onto another
@@ -89,6 +90,13 @@ func ExtractIdentifier(data []byte) (string, error) {
 			return "", fmt.Errorf("failed to extract identifier: %w", err)
 		}
 		return dash0api.GetDatasetID(&dataset), nil
+	case "darkplanerepositorysettings":
+		var settings dash0api.RepositorySettingsDefinition
+		if err := dash0yaml.Unmarshal(data, &settings); err != nil {
+			return "", fmt.Errorf("failed to extract identifier: %w", err)
+		}
+		ref, _ := DarkplaneRepositorySettingsTarget(&settings)
+		return ref.String(), nil
 	default:
 		return probe.label("dash0.com/id"), nil
 	}

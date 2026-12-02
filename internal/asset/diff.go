@@ -211,6 +211,13 @@ func marshalForDiff(asset any) (string, error) {
 		}
 		normalizeAwsMetricScrapeConfigForDiff(&c)
 		stripped = &c
+	case *dash0api.RepositorySettingsDefinition:
+		// Only the spec is written; the server sets the metadata and bumps the version on every write.
+		var s dash0api.RepositorySettingsDefinition
+		if err := dash0yaml.Unmarshal(jsonBytes, &s); err != nil {
+			return "", fmt.Errorf("failed to unmarshal AutoMerge settings: %w", err)
+		}
+		stripped = &s.Spec
 	case *dash0api.AuthTokenDefinition, *dash0api.AuthTokenResponseDefinition:
 		// Decoding into the request type drops spec.token, so a diff can never
 		// show the secret, even if a caller passes a response that still holds it.

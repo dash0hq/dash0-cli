@@ -87,47 +87,34 @@ func runUpdate(ctx context.Context, args []string, flags *updateFlags) error {
 	if err != nil {
 		return err
 	}
-	repositoryID, err := resolveRepositoryID(ctx, apiClient, ref)
-	if err != nil {
-		return err
-	}
-	if fileID := dash0api.GetDarkplaneRepositorySettingsID(settings); fileID != "" && fileID != repositoryID {
-		return fmt.Errorf("repository %s has id %s, but the file's dash0.com/id label is %s", ref, repositoryID, fileID)
-	}
-
-	before, err := apiClient.GetDarkplaneRepositorySettings(ctx, repositoryID)
-	if err != nil {
-		return handleError(err, ref)
-	}
-	if err := asset.CheckDarkplaneRepositorySettingsKeepsProtectedRules(raw, before.Spec); err != nil {
-		return err
-	}
-	name := before.Metadata.Name
 	if flags.DryRun {
-		return asset.PrintDiff(os.Stdout, displayKind, name, &before.Spec, &settings.Spec)
+		plan, err := asset.PlanDarkplaneRepositorySettings(ctx, apiClient, raw, settings, ref)
+		if err != nil {
+			return handleError(err, ref)
+		}
+		before := plan.Before.(*dash0api.RepositorySettingsDefinition)
+		return asset.PrintDiff(os.Stdout, displayKind, before.Metadata.Name, before, settings)
 	}
 
-	after, err := apiClient.UpdateDarkplaneRepositorySettings(ctx, repositoryID, settings)
+	result, err := asset.ImportDarkplaneRepositorySettings(ctx, apiClient, raw, settings, ref)
 	if err != nil {
 		return handleError(err, ref)
 	}
-	if err := asset.PrintDiff(os.Stdout, displayKind, name, &before.Spec, &after.Spec); err != nil {
+	if err := asset.PrintDiff(os.Stdout, displayKind, result.Name, result.Before, result.After); err != nil {
 		return err
 	}
-	fmt.Printf("%s %q updated (version %s)\n", displayKind, name, dash0api.GetDarkplaneRepositorySettingsVersion(after))
+	after := result.After.(*dash0api.RepositorySettingsDefinition)
+	fmt.Printf("%s %q updated (version %s)\n", displayKind, result.Name, dash0api.GetDarkplaneRepositorySettingsVersion(after))
 	return nil
 }
 
 // updateTarget picks the repository: the argument, else the file's id label, else its metadata.name.
-func updateTarget(args []string, settings *dash0api.RepositorySettingsDefinition) (repositoryRef, error) {
+func updateTarget(args []string, settings *dash0api.RepositorySettingsDefinition) (asset.DarkplaneRepositoryRef, error) {
 	if len(args) == 1 {
-		return parseRepositoryRef(args[0]), nil
+		return asset.ParseDarkplaneRepositoryRef(args[0]), nil
 	}
-	if id := dash0api.GetDarkplaneRepositorySettingsID(settings); id != "" {
-		return repositoryRef{ID: id}, nil
+	if ref, ok := asset.DarkplaneRepositorySettingsTarget(settings); ok {
+		return ref, nil
 	}
-	if settings.Metadata.Name != "" {
-		return parseRepositoryRef(settings.Metadata.Name), nil
-	}
-	return repositoryRef{}, fmt.Errorf("name the repository: pass 'owner/repo' or set metadata.name or metadata.labels[\"dash0.com/id\"] in the file")
+	return asset.DarkplaneRepositoryRef{}, fmt.Errorf("name the repository: pass 'owner/repo' or set metadata.name or metadata.labels[\"dash0.com/id\"] in the file")
 }

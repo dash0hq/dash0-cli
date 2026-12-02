@@ -10,6 +10,7 @@ import (
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal"
 	"github.com/dash0hq/dash0-cli/internal/agentmode"
+	"github.com/dash0hq/dash0-cli/internal/asset"
 	"github.com/dash0hq/dash0-cli/internal/client"
 	"github.com/dash0hq/dash0-cli/internal/experimental"
 	"github.com/spf13/cobra"
@@ -47,7 +48,7 @@ between.` + internal.CONFIG_HINT,
 			if err := experimental.RequireExperimental(cmd); err != nil {
 				return err
 			}
-			return runGet(cmd.Context(), parseRepositoryRef(args[0]), flags)
+			return runGet(cmd.Context(), asset.ParseDarkplaneRepositoryRef(args[0]), flags)
 		},
 	}
 
@@ -58,7 +59,7 @@ between.` + internal.CONFIG_HINT,
 	return cmd
 }
 
-func runGet(ctx context.Context, ref repositoryRef, flags *getFlags) error {
+func runGet(ctx context.Context, ref asset.DarkplaneRepositoryRef, flags *getFlags) error {
 	format, err := parseGetFormat(flags.Output)
 	if err != nil {
 		return err
