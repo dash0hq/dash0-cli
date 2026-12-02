@@ -303,3 +303,48 @@ func TestUpdate_UnknownSpecFieldIsRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "softTreshold")
 	assert.Empty(t, requestsFor(server, http.MethodPut, settingsPath))
 }
+
+func TestUpdate_MissingPathRulesFailsWhenTheRepositoryHasProtectedRules(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	doc := `kind: DarkplaneRepositorySettings
+metadata:
+  name: acme/api
+spec:
+  botMode: auto_approve
+  triggerMode: auto
+  waitForChecks: true
+  softThreshold: 75
+  softRiskCriteria: []
+`
+	_, _, err := runCmd(t, server.URL, "update", "-f", writeYAML(t, doc))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "spec.pathRules is missing")
+	assert.Contains(t, err.Error(), "pathRules: []")
+	assert.Empty(t, requestsFor(server, http.MethodPut, settingsPath))
+}
+
+func TestUpdate_EmptyPathRulesRemovesProtectedRulesOnPurpose(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	server.On(http.MethodPut, settingsPath, respond(http.StatusOK, fixtureUpdated))
+	doc := `kind: DarkplaneRepositorySettings
+metadata:
+  name: acme/api
+spec:
+  botMode: auto_approve
+  triggerMode: auto
+  waitForChecks: true
+  softThreshold: 75
+  softRiskCriteria: []
+  pathRules: []
+`
+	_, _, err := runCmd(t, server.URL, "update", "-f", writeYAML(t, doc))
+
+	require.NoError(t, err)
+	sent := sentSettings(t, server)
+	require.NotNil(t, sent.Spec.PathRules)
+	assert.Empty(t, *sent.Spec.PathRules)
+	assert.Equal(t, []string{}, sent.Spec.ProtectedPaths)
+}

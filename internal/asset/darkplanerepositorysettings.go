@@ -242,3 +242,35 @@ func trimPathPattern(pattern string) string {
 func DarkplaneRepositorySettingsID(settings *dash0api.RepositorySettingsDefinition) string {
 	return dash0api.GetDarkplaneRepositorySettingsID(settings)
 }
+
+// CheckDarkplaneRepositorySettingsKeepsProtectedRules fails when the document has no
+// spec.pathRules while the stored settings have protected rules. The PUT replaces the whole
+// spec, so a missing pathRules would remove every protected rule; an explicit `pathRules: []`
+// still does.
+func CheckDarkplaneRepositorySettingsKeepsProtectedRules(raw []byte, stored dash0api.RepositorySettingsSpec) error {
+	jsonBytes, err := dash0yaml.ToJSON(raw)
+	if err != nil {
+		return fmt.Errorf("failed to parse AutoMerge settings definition: %w", err)
+	}
+	var doc struct {
+		Spec map[string]json.RawMessage `json:"spec"`
+	}
+	if err := json.Unmarshal(jsonBytes, &doc); err != nil {
+		return fmt.Errorf("failed to parse AutoMerge settings definition: %w", err)
+	}
+	if value, ok := doc.Spec["pathRules"]; ok && string(value) != "null" {
+		return nil
+	}
+	protected := 0
+	if stored.PathRules != nil {
+		for _, rule := range *stored.PathRules {
+			if rule.Level == dash0api.PathRuleLevelProtected {
+				protected++
+			}
+		}
+	}
+	if protected == 0 {
+		return nil
+	}
+	return fmt.Errorf("spec.pathRules is missing, and the repository has %d protected path rule(s) that this update would remove: export the current settings with 'get -o yaml' and edit that, or set 'pathRules: []' to remove every path rule", protected)
+}

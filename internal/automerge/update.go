@@ -37,7 +37,9 @@ document's 'dash0.com/id' label, or else from metadata.name.
 
 spec.protectedPaths is deprecated and kept in step with the protected path rules
 that name no authors. A pattern in it that no protected rule covers is added as a
-protected rule, so a path is never un-protected by accident.
+protected rule, so a path is never un-protected by accident. A file without
+spec.pathRules is rejected when the repository has protected rules; set
+'pathRules: []' to remove every path rule on purpose.
 
 The output is a unified diff of the spec before and after.` + internal.CONFIG_HINT,
 		Example: `  # Replace the settings, taking the repository from the file
@@ -96,6 +98,9 @@ func runUpdate(ctx context.Context, args []string, flags *updateFlags) error {
 	before, err := apiClient.GetDarkplaneRepositorySettings(ctx, repositoryID)
 	if err != nil {
 		return handleError(err, ref)
+	}
+	if err := asset.CheckDarkplaneRepositorySettingsKeepsProtectedRules(raw, before.Spec); err != nil {
+		return err
 	}
 	name := before.Metadata.Name
 	if flags.DryRun {

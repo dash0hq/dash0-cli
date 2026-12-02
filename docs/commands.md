@@ -4834,6 +4834,7 @@ Remove the label to overwrite the settings regardless.
 `spec.protectedPaths` is deprecated in favour of `protected` path rules, and is written to mirror the `protected` rules that name no authors.
 A pattern in it that no `protected` rule covers is added as a new `protected` rule, with a warning, so a path is never un-protected by accident.
 To stop protecting a path, remove it from both the rule and `spec.protectedPaths`.
+A file without `spec.pathRules` is rejected when the repository has `protected` rules, since the update would remove them; set `pathRules: []` to remove every path rule on purpose.
 
 The output is a unified diff of the spec before and after.
 
