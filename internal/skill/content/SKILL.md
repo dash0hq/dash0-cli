@@ -62,6 +62,7 @@ Every asset type accepts a user-defined identifier in its YAML/JSON document. Wh
 | `Dash0Dataset` | `spec.slug`, or `metadata.labels["dash0.com/id"]` when `spec.slug` is absent (the dataset slug — required and immutable; `spec.slug` wins when both are set); `dash0.com/origin` is optional |
 | `Dash0Team` | Routing rule: `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` |
 | `Dash0AwsMetricScrapeConfig` | `metadata.labels["dash0.com/id"]`, the AWS integration id — **required**. One config per integration; `apply` replaces it (PUT), there is no create. `spec.namespaces` is required (`[]` stops all scraping). The first config of an integration, and the first after a clear, sends `dash0.com/origin` (the file's, or one inferred from the integration id); later writes do not, and a stored origin that differs from the file's fails |
+| `DarkplaneRepositorySettings` | `metadata.labels["dash0.com/id"]` (the repository id), then `metadata.name` (the `owner/repo` slug). One settings document per repository, no origin and no create; `apply` replaces the whole spec, and a document without `spec.pathRules` fails when the repository has protected path rules |
 | `Dash0Skill` | Routing rule: `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]`. The inferred origin hashes the skill name from the `SKILL.md` frontmatter, not `metadata.name` |
 | `Dash0SignalToMetrics` | Routing rule: `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]`. Origins are unique per organization while each rule belongs to one dataset, so one document with an explicit origin cannot serve two datasets |
 | `Dash0Sampling` | Routing rule: `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]`. Origins are unique per organization while each rule belongs to one dataset, so one document with an explicit origin cannot serve two datasets |
@@ -198,7 +199,7 @@ Run `dash0 skill show <topic>` for the reference content below, or read `referen
 | `agent0` | Agent0 custom skill CRUD (`agent0 skills`; organization-level, experimental; `kind: Dash0Skill`) |
 | `api` | Raw HTTP passthrough to any Dash0 API endpoint |
 | `auth-tokens` | Auth token CRUD (organization-level, experimental; `create` needs `--secret-file` outside an interactive terminal; not supported by `apply`) |
-| `automerge` | AutoMerge settings of a repository (bot mode, criteria and thresholds, path rules, reviewer): `settings get`, `settings update` (replace) by `owner/repo` or id (organization-level, experimental; not accepted by `apply`) |
+| `automerge` | AutoMerge settings of a repository (bot mode, criteria and thresholds, path rules, reviewer): `settings get`, `settings update` (replace) by `owner/repo` or id (organization-level, experimental; also accepted by `apply` as `DarkplaneRepositorySettings`, and `apply --since` resets a removed document's settings to the defaults) |
 | `aws-metric-scrape-configs` | CloudWatch metric scrape config of an AWS integration: `get`, `update` (replace), `delete` (clear) by integration id (organization-level, experimental; also accepted by `apply` as `Dash0AwsMetricScrapeConfig`) |
 | `check-rules` | Check rule (alerting rule) CRUD, including PrometheusRule CRD import |
 | `config` | Profile management (create/update/list/select/delete) and `config show` |

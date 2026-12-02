@@ -818,7 +818,7 @@ Aliases: `remove`
 | Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
 | Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
 | Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
-| AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. Not accepted by `apply` |
+| AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. `apply` accepts `DarkplaneRepositorySettings` documents, and `apply --since` resets the settings of a removed document to the defaults |
 | AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
 | Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
 | Teams | `dash0 --experimental teams <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` accepts `-f <file>` for a declarative `TeamDefinitionV1Alpha1` document, or a positional `<name>` for the imperative form. `spec.members` and `--member` accept either an email address or an internal member id; the server resolves emails. |
@@ -923,6 +923,7 @@ The identifier field location varies by asset kind:
 | `Dash0NotificationChannel` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule) |
 | `Dash0Dataset` | `spec.slug`, or `metadata.labels["dash0.com/id"]` when `spec.slug` is absent (the dataset slug) | Organization-level. Follows the [routing rule](#routing-rule), with the slug as the id. The slug is required and cannot change after creation, so a document whose `dash0.com/origin` belongs to a dataset with another slug fails. Without `dash0.com/origin`, the inferred origin hashes the slug. `create` and `apply` create a dataset for a slug that does not exist yet, so a mistyped slug creates a new dataset; `datasets update` fails with "not found" instead. |
 | `Dash0AwsMetricScrapeConfig` | `metadata.labels["dash0.com/id"]` (the AWS integration's id) | Organization-level. Does not follow the [routing rule](#routing-rule): every AWS integration has exactly one scrape config, so the integration id is required, and an unknown integration fails. `apply` always replaces the whole config (PUT). The first config of an integration sends `dash0.com/origin`, or the origin inferred from the integration id; later writes do not |
+| `DarkplaneRepositorySettings` | `metadata.labels["dash0.com/id"]` (the repository id), then `metadata.name` (the `owner/repo` slug) | Organization-level AutoMerge settings of a repository. Does not follow the [routing rule](#routing-rule): every repository AutoMerge observes has exactly one settings document and no origin, so an unknown repository fails. `apply` always replaces the whole spec (PUT) |
 | `Dash0Skill` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level Agent0 custom skill. Follows the [routing rule](#routing-rule). The inferred origin comes from the skill name in the `SKILL.md` frontmatter, not from `metadata.name`. Use a `dash0-cli_` prefix in an explicit origin so Dash0 shows the skill as managed by the CLI. The skill name is unique per organization, so a skill that an earlier CLI version created by POST, at a server-assigned origin, makes the next apply fail with a name collision. Delete that skill, or set its origin in the document, to manage it with `apply` |
 | `Dash0Team` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule). An exported SSO/SCIM team keeps its `dash0.com/id`, so it updates at the id even though the teams endpoint cannot resolve its `saml://...` origin. `spec.members` accepts email addresses or internal member ids interchangeably |
 | `Dash0TelemetryTransformationRule` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the [routing rule](#routing-rule). IDs are server-assigned, so a hand-written document pins `dash0.com/origin` or relies on the inferred one. A PUT to the origin of a deleted rule restores it. The body never carries the origin or the id, because the path carries them |
@@ -1245,7 +1246,7 @@ Hidden files and directories (starting with `.`) are skipped, except for the dir
 All documents are validated before any are applied.
 If any document fails validation, no changes are made.
 
-Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0GenerativeAiEvaluation`.
+Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0GenerativeAiEvaluation`, `DarkplaneRepositorySettings`.
 `Dash0AuthToken` is not supported yet and fails validation: the API returns a new token's secret only once, and `apply` has no safe place to deliver it.
 Use [`auth-tokens create`](#auth-tokens-create-experimental) instead.
 A single file may contain multiple documents separated by `---`.
@@ -1365,6 +1366,21 @@ The first config of an integration sends `dash0.com/origin`, or the origin the C
 Dash0 keeps the origin of the first writer until the config is cleared, and ignores it on later writes, so an update never sends it.
 A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
 `apply` prints `created` when the integration had no config before, and a diff otherwise.
+
+`DarkplaneRepositorySettings` documents replace the AutoMerge settings of a repository, as [`automerge settings update`](#automerge-settings-update-experimental) does.
+The repository is the one in `metadata.labels["dash0.com/id"]`, or else the `owner/repo` slug in `metadata.name`.
+They are organization-level, so `--dataset` is not sent, and `apply` accepts them without `--experimental`.
+These checks run during the validation phase, before any document in the run is applied:
+
+- A document with neither `dash0.com/id` nor `metadata.name` fails, because it names no repository.
+- A missing `botMode`, `triggerMode`, `waitForChecks`, `softThreshold`, or `softRiskCriteria` fails, because the write replaces the whole spec.
+- An unknown field under `spec` fails, so a misspelled key is not silently dropped.
+- A label or annotation that the API ignores prints a warning.
+
+A repository that AutoMerge does not observe fails, because the CLI cannot add one.
+A document without `spec.pathRules` fails when the repository has `protected` path rules, since the write would remove them; set `pathRules: []` to remove every path rule on purpose.
+An exported `dash0.com/version` label makes the write fail when someone changed the settings since that version.
+`apply` prints a diff of the spec, or `no changes`.
 
 > [!NOTE]
 > The `-f` flag accepts a single path.
@@ -1540,6 +1556,10 @@ A dataset that is already gone counts as deleted, and a removed dataset document
 
 A `Dash0AwsMetricScrapeConfig` document removed since `<ref>` clears the integration's scrape config, with the same API call as `aws-metric-scrape-configs delete`.
 Dash0 stops scraping CloudWatch metrics for that integration, and the integration itself is kept.
+
+A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.
+The repository and its earlier settings versions are kept.
+`--since` finds the document by its `dash0.com/id` label, or by its `metadata.name` slug when it has no label; a slug AutoMerge no longer observes counts as already reset.
 
 A removed `Dash0Sampling` document's delete is permanent, and deleting the last enabled rule of a dataset turns sampling off.
 In agent mode, a `--since` run that would delete a sampling rule requires an explicit `--force`, as `sampling-rules delete` does, and otherwise refuses before it applies anything.
@@ -4837,6 +4857,7 @@ To stop protecting a path, remove it from both the rule and `spec.protectedPaths
 A file without `spec.pathRules` is rejected when the repository has `protected` rules, since the update would remove them; set `pathRules: []` to remove every path rule on purpose.
 
 The output is a unified diff of the spec before and after.
+[`apply`](#apply) accepts the same file, so the settings can live in git next to other assets.
 
 ```bash
 dash0 -X automerge settings update [owner/repo | repository-id] -f <file> [--dry-run]

@@ -61,6 +61,7 @@ To stop protecting a path, remove it from both the rule and `spec.protectedPaths
 A file without `spec.pathRules` is rejected when the repository has `protected` rules, since the update would remove them; set `pathRules: []` to remove every path rule on purpose.
 
 The output is a unified diff of the spec before and after.
+[`apply`](#apply) accepts the same file, so the settings can live in git next to other assets.
 
 ```bash
 dash0 -X automerge settings update [owner/repo | repository-id] -f <file> [--dry-run]

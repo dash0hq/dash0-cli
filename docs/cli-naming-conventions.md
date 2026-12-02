@@ -186,6 +186,7 @@ In user-facing output (success messages, dry-run listings, error messages), use 
 | `Dash0TelemetryTransformationRule` | Telemetry transformation rule |
 | `Dash0AwsMetricScrapeConfig`| AWS metric scrape config |
 | `Dash0GenerativeAiEvaluation`| Eval |
+| `DarkplaneRepositorySettings`| AutoMerge settings |
 
 For example: `Check rule "High Error Rate" created`, not `CheckRule "High Error Rate" created`.
 
