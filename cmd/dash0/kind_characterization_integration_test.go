@@ -166,6 +166,7 @@ func (f *fakeAPI) serveAtID(requests []string, id string) {
 	defer f.mu.Unlock()
 	for _, request := range requests {
 		method, target, _ := strings.Cut(request, " ")
+		target, _, _ = strings.Cut(target, " ")
 		urlPath, _, _ := strings.Cut(target, "?")
 		if method == http.MethodPut && path.Base(urlPath) != id {
 			f.stored[path.Dir(urlPath)+"/"+id] = withIDLabel(f.stored[urlPath], id)
@@ -3225,7 +3226,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -3245,7 +3245,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
 				},
 			},
 			applyUpdate: cliRun{
@@ -3259,8 +3258,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  name: changed\n",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
-					"PUT /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0Dataset\",\"metadata\":{\"labels\":{\"dash0.com/id\":\"11111111-1111-4111-8111-111111111111\"},\"name\":\"changed\"},\"spec\":{}}",
+					"PUT /api/datasets/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0Dataset\",\"metadata\":{\"labels\":{\"dash0.com/id\":\"11111111-1111-4111-8111-111111111111\"},\"name\":\"changed\"},\"spec\":{}}",
 				},
 			},
 		},
