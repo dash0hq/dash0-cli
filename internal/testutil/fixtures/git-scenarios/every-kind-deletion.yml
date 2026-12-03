@@ -265,6 +265,42 @@ spec:
               spec:
                 namespaces: []
           - op: add
+            name: darkplanerepositorysettings/id.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: DarkplaneRepositorySettings
+              metadata:
+                name: acme/api
+                labels:
+                  dash0.com/id: 11111111-1111-4111-8111-111111111111
+              spec:
+                botMode: auto_approve
+                triggerMode: auto
+                waitForChecks: true
+                softThreshold: 75
+                softRiskCriteria:
+                  - name: Blast radius
+                    prompt: Score containment.
+                    multiplier: 1
+                pathRules: []
+          - op: add
+            name: darkplanerepositorysettings/slug.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: DarkplaneRepositorySettings
+              metadata:
+                name: acme/web
+              spec:
+                botMode: auto_approve
+                triggerMode: auto
+                waitForChecks: true
+                softThreshold: 75
+                softRiskCriteria:
+                  - name: Blast radius
+                    prompt: Score containment.
+                    multiplier: 1
+                pathRules: []
+          - op: add
             name: generativeaievaluation/origin.yaml
             content: |
               kind: Dash0GenerativeAiEvaluation
@@ -756,6 +792,10 @@ spec:
             name: skill/id.yaml
           - op: delete
             name: awsmetricscrapeconfig/id.yaml
+          - op: delete
+            name: darkplanerepositorysettings/id.yaml
+          - op: delete
+            name: darkplanerepositorysettings/slug.yaml
           - op: delete
             name: generativeaievaluation/origin.yaml
           - op: delete
