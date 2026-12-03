@@ -807,9 +807,11 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 		},
 		"dataset": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
-					"    * Delete Dataset \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
+					"    * Delete Dataset \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  slug.yaml\n" +
+					"    * Delete Dataset \"checkout\" (s)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
@@ -824,18 +826,34 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"slug.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Dataset\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"s\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
 					"  }\n" +
 					"]\n",
 			},
 			diff: cliRun{
 				stdout: "id.yaml\n" +
-					"  Delete Dataset \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
-				err: "1 difference pending",
+					"  Delete Dataset \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"slug.yaml\n" +
+					"  Delete Dataset \"checkout\" (s)\n",
+				err: "2 differences pending",
 			},
 			apply: cliRun{
-				stdout: "Dataset \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				stdout: "Dataset \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Dataset \"checkout\" (s) deleted\n",
 				requests: []string{
 					"DELETE /api/datasets/11111111-1111-4111-8111-111111111111",
+					"DELETE /api/datasets/s",
 				},
 			},
 		},
