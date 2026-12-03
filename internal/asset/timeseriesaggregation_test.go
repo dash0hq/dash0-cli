@@ -56,24 +56,6 @@ func TestGetTimeSeriesAggregationOrigin(t *testing.T) {
 	}
 }
 
-// StripTimeSeriesAggregationServerFields clears the origin label, so reading it
-// afterwards yields "" and would fail every apply on a missing origin.
-func TestGetTimeSeriesAggregationOrigin_MustBeReadBeforeStrip(t *testing.T) {
-	origin := "http-server-request-duration"
-	aggregation := &dash0api.TimeSeriesAggregationDefinition{
-		Metadata: dash0api.TimeSeriesAggregationMetadata{
-			Labels: &dash0api.TimeSeriesAggregationLabels{Dash0Comorigin: &origin},
-		},
-	}
-
-	require.Equal(t, origin, GetTimeSeriesAggregationOrigin(aggregation))
-
-	dash0api.StripTimeSeriesAggregationServerFields(aggregation)
-
-	assert.Empty(t, GetTimeSeriesAggregationOrigin(aggregation),
-		"Strip clears the origin label; the import helper must read it first")
-}
-
 func TestTimeSeriesAggregationDeletedAt(t *testing.T) {
 	deletedAt := time.Date(2026, 10, 13, 12, 50, 57, 0, time.UTC)
 

@@ -45,7 +45,7 @@ const SamplingRuleDeleteNote = "The delete is permanent: Dash0 drops the traces 
 // SamplingRuleKeys lets the shared key rules resolve a sampling rule's
 // identifiers: the client gives SamplingDefinition no UpsertKeys. Sampling
 // rules upsert by origin, with the id as the fallback. Read it before
-// StripSamplingRuleServerFields, which clears the origin.
+// ClearUpdateOrigin, which clears the origin.
 func SamplingRuleKeys(rule *dash0api.SamplingDefinition) dash0api.AssetMetadata {
 	return samplingRuleKeys{
 		origin: GetSamplingRuleOrigin(rule),
@@ -245,7 +245,8 @@ func SamplingRuleUsesOrigin(data []byte) (bool, error) {
 // The path carries the origin, so the body never does.
 //
 // The labels are read before StripSamplingRuleServerFields, which clears the
-// origin and the dataset label. The dataset label must not be sent: on writes
+// dataset label, and ClearUpdateOrigin, which clears the origin. The dataset
+// label must not be sent: on writes
 // it currently wins over the dataset query parameter, so an exported rule
 // would otherwise land in the dataset it was exported from.
 //
@@ -291,6 +292,7 @@ func ImportSamplingRule(ctx context.Context, apiClient dash0api.Client, rule *da
 func PlanSamplingRule(ctx context.Context, apiClient dash0api.Client, rule *dash0api.SamplingDefinition, dataset *string) (ImportPlan, error) {
 	identity := SamplingRuleIdentity(rule, dataset)
 	dash0api.StripSamplingRuleServerFields(rule)
+	ClearUpdateOrigin(rule)
 	get := func(ctx context.Context, key string) (*dash0api.SamplingDefinition, error) {
 		return apiClient.GetSamplingRule(ctx, key, dataset)
 	}

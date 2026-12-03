@@ -108,6 +108,7 @@ func runUpdate(ctx context.Context, args []string, flags *asset.FileInputFlags) 
 	// (asset.ImportSLO) does the same strip; without it, `apply -f` and
 	// `update -f` diverge on the same exported file.
 	dash0api.StripSLOServerFields(&slo)
+	asset.ClearUpdateOrigin(&slo)
 
 	if flags.DryRun {
 		return asset.PrintUpdateOutcome(os.Stdout, asset.UpdateOutcome{

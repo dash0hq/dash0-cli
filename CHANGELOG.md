@@ -6,6 +6,103 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.25.0
+
+
+### Breaking Changes
+
+
+- `apply, dashboards, teams, notification-channels, time-series-aggregations, spam-filters`: `apply` and `create` read `dash0.com/id` before `dash0.com/origin` for dashboards, teams, notification channels, time series aggregations, and spam filters, and never create them by POST. (#333)
+  When a document has `dash0.com/id`, the CLI updates the asset at that id, and fails when the stored origin differs from the origin in the file.
+  When the id is not found, or the document has none, the CLI writes by `dash0.com/origin`, or by an origin it infers from the kind, `metadata.name`, and the dataset.
+  Applying the same document again therefore updates the same asset, also without an identifier, and a time series aggregation no longer needs `dash0.com/origin`.
+  The CLI sends the origin only when it creates an asset.
+  Before, dashboards, teams, and spam filters were read by origin first, and notification channels and time series aggregations ignored `dash0.com/id`.
+  So a document whose origin and id name two different assets now fails when the asset at the id has another origin, and updates that asset when it has none.
+  A document copied from an export, with its origin removed and its `dash0.com/id` kept, now updates the exported asset instead of creating a new one.
+  A failed read by id now stops the write; dashboards and spam filters used to write anyway.
+  Assets that an earlier version created by POST from a document without an identifier are not adopted, so the first `apply` after upgrading creates one more copy.
+  Delete the old copy, or add its `dash0.com/id` to the file so `apply` updates it.
+  `update -f` without an argument reads `dash0.com/id` first, then `dash0.com/origin`, as `apply` does.
+  It does not try the inferred origin.
+  So it fails for a file with neither label, and for a file with only an id that is not found.
+  `apply --since` deletes a removed document where `apply` wrote it.
+  That is its id, or its origin or inferred origin when the id is not found.
+  A removed document with neither label still fails the run.
+  Two documents in one run that would get the same inferred origin fail validation.
+  
+
+- `apply, slos, evals, signal-to-metrics-rules, sampling-rules, agent0 skills`: `apply` and `create` read `dash0.com/id` before `dash0.com/origin` for SLOs, evals, signal-to-metrics rules, sampling rules, and Agent0 skills, and never create them by POST. (#333)
+  Applying the same document again now updates the same asset, also when the document has no identifier.
+  Without `dash0.com/origin`, the CLI infers one from the kind, `metadata.name`, and the dataset.
+  For an Agent0 skill it uses the skill name from the `SKILL.md` frontmatter instead of `metadata.name`.
+  Before, these kinds were read by origin first, so a document whose origin and id named two different assets now updates the asset at the id, and fails when the stored origin differs from the one in the file.
+  A document with only an id that is not found, such as one exported from another organization, is created by its inferred origin instead of by POST.
+  A document without an identifier used to create a new asset on every apply; now only the first apply after the upgrade creates one, and later applies update it.
+  An eval or an Agent0 skill still fails on the duplicate name, as before, and now prints a hint.
+  Set `dash0.com/origin` to the stored origin, or set `dash0.com/id`, to update the existing asset instead.
+  `update -f` without an argument and `apply --since` follow the same order.
+  `update <id> -f` with the file's id now also fails when the stored origin differs from the one in the file, for every kind that follows the routing rule, as `apply` does.
+  
+
+- `apply, views, check-rules, synthetic-checks, recording-rules, dashboards`: `apply` and `create` route views, check rules, synthetic checks, recording rules, PersesDashboards, and PrometheusRules by `dash0.com/id`, then `dash0.com/origin`, and never create them by POST. (#333)
+  Applying the same document again now updates the same asset, also when the document has no identifier.
+  Without `dash0.com/origin`, the CLI infers one from the kind, `metadata.name`, and the dataset.
+  A check rule uses its top-level `name`, and reads its origin from its top-level `labels`.
+  A check rule whose `id` and `dash0.com/origin` label differ now fails, because the CLI would create it at the id and could not match the origin on a later apply; before, the CLI dropped the label.
+  Each alert of a PrometheusRule uses `metadata.name` and `<group name> - <alert name>`, and the recording rules use `metadata.name`.
+  A PersesDashboard keeps its `dash0.com/id` and `dash0.com/origin` labels, which the conversion to a dashboard used to drop.
+  Before, these kinds were written at the file's id, so a document whose id is not found now creates the asset at its origin or inferred origin, with a server-assigned id.
+  Check rules and the alerting rules of a PrometheusRule are the exception: when the id is not found, the CLI creates the check rule at that id, so the id in the file is kept, and `check-rules update -f` fails instead of updating the rule at its origin.
+  A document without an identifier used to create a new asset on every apply; now only the first apply after the upgrade creates one, and later applies update it.
+  Set `dash0.com/origin` to the stored origin, or set `dash0.com/id`, to update the existing asset instead.
+  Origins are unique per organization, so a document with an explicit `dash0.com/origin` now applies to one dataset only for PersesDashboards, check rules, PrometheusRules, synthetic checks, and views; before, the second dataset got a new asset by POST. Leave the origin out to get one inferred per dataset.
+  A document whose `dash0.com/origin` is the inferred origin of another document in the run now fails validation.
+  The CLI now sends `dash0.com/origin` when it creates one of these assets; a check rule gets it from the request path only, because its labels belong to its alerts. An update of a view, synthetic check, or recording rule at the stored origin sends that origin back, so a later read by id still shows it; an update never sends another origin.
+  `update -f` without an argument and `apply --since` follow the same order.
+  
+
+- `apply, datasets, aws-metric-scrape-configs`: `apply` and `create` now give new datasets and first AWS metric scrape configs a stable `dash0-cli_` origin, and fail when the file's `dash0.com/origin` differs from the stored one. (#333)
+  A dataset is still addressed by its slug, and an AWS metric scrape config by its integration id.
+  Without `dash0.com/origin`, the CLI infers one from the slug or the integration id, so the same file gets the same origin in every run.
+  A dataset whose slug is not found is created by its origin, which also restores a dataset deleted in the last 30 days.
+  A file whose `dash0.com/origin` belongs to a dataset with another slug fails before the write, because a slug cannot change.
+  An AWS integration that is not found still fails, because the CLI cannot create one.
+  Before, a new dataset or a first scrape config got a server-assigned `api-` origin, and a differing origin in the file was ignored.
+  Remove `dash0.com/origin` from the file, or set it to the stored value, to keep applying an existing dataset or scrape config.
+  
+
+- `apply, diff`: `apply --since` now deletes a removed document that has no `dash0.com/id` or `dash0.com/origin` at the origin `apply` inferred for it, instead of failing the run. (#333)
+  The origin comes from the document's kind and `metadata.name` at the `--since` ref, and the `--dataset` of the run.
+  Renaming `metadata.name` of such a document now deletes the asset at the old origin, and `apply` writes the new one.
+  A `--since` run that used to stop with "no identifier its kind is upserted by" now deletes these assets, which is why this change is breaking.
+  Datasets without a slug and AWS metric scrape configs without `dash0.com/id` still fail the run.
+  `--since` skips, with a warning, an inferred origin that a document elsewhere in the repository still writes for the run's dataset.
+  The dataset a directory was applied with is not in git, so a document moved to a directory applied with another dataset leaves the old asset in the first dataset; delete it by hand.
+  `diff --since` lists the same deletions, and `diff` reads a document without an identifier at its inferred origin, so an asset `apply` already wrote shows as an update or no change.
+  `diff` no longer crashes on a view without a `labels` block when the stored view has an id.
+  
+
+
+### New Components
+
+
+- `telemetry-transformation-rules`: Manage telemetry transformation rules with `telemetry-transformation-rules list|get|create|update|delete` and `apply`. (#356)
+  `apply` accepts `Dash0TelemetryTransformationRule` documents. `create` and `apply` follow the routing rule: id first, then origin, never POST, and a create at the origin of a deleted rule restores it.
+  `update` replaces an existing rule and never creates an unknown target.
+  Named transformations and statements retain their order. `update -f` keeps an explicit concurrency token and rejects a stale version; `create` and `apply` send the stored one, so an exported file applies again.
+  Export complete rules with `get`: list omits stored examples, and omitting examples from a replacement removes them.
+  
+
+
+### Enhancements
+
+
+- `debuginfo`: `debuginfo upload` help and docs now say that uploaded source maps also resolve browser errors (#445)
+  Dash0 resolves browser error stack traces with source maps keyed by debug ID or by script URL.
+  A browser build uploaded without `--base-url` still resolves errors, but not browser profiles, and the warning says so.
+  
+
 ## 1.24.0
 
 

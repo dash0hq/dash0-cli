@@ -54,16 +54,6 @@ func TestGetSamplingRuleOrigin(t *testing.T) {
 	assert.Empty(t, GetSamplingRuleOrigin(nil))
 }
 
-// StripSamplingRuleServerFields clears the origin label, so the import helper
-// must read it first or every origin document would POST a duplicate.
-func TestGetSamplingRuleOrigin_MustBeReadBeforeStrip(t *testing.T) {
-	rule := parseSampling(t, "    dash0.com/origin: "+samplingTestOrigin+"\n", samplingSpec)
-
-	dash0api.StripSamplingRuleServerFields(rule)
-
-	assert.Empty(t, GetSamplingRuleOrigin(rule), "Strip clears the origin label; the import helper must read it first")
-}
-
 func TestSamplingRuleKey(t *testing.T) {
 	both := "    dash0.com/origin: " + samplingTestOrigin + "\n    dash0.com/id: " + samplingTestID + "\n"
 	assert.Equal(t, samplingTestOrigin, SamplingRuleKey(parseSampling(t, both, samplingSpec)), "origin wins over id")

@@ -69,6 +69,7 @@ Supported asset types:
   - Dash0TimeSeriesAggregation
   - Dash0SignalToMetrics (signal-to-metrics rule)
   - Dash0Sampling (sampling rule)
+  - Dash0TelemetryTransformationRule
   - Dash0Dataset
   - Dash0Skill (Agent0 custom skill)
   - Dash0AwsMetricScrapeConfig

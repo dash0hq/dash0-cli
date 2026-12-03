@@ -216,6 +216,15 @@ spec:
                   dash0.com/id: 11111111-1111-4111-8111-111111111111
               spec: {}
           - op: add
+            name: dataset/slug.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dash0Dataset
+              metadata:
+                name: checkout
+              spec:
+                slug: s
+          - op: add
             name: skill/origin.yaml
             content: |
               kind: Dash0Skill
@@ -369,6 +378,338 @@ spec:
                 conditions:
                   kind: error
                   spec: {}
+          - op: add
+            name: telemetrytransformationrule/origin.yaml
+            content: |
+              kind: Dash0TelemetryTransformationRule
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/origin: o
+              spec:
+                enabled: true
+                display:
+                  name: checkout
+                signal: logs
+                context: log
+                priority: 100
+                transformations:
+                  - name: t
+                    statements:
+                      - set(attributes["a"], "b")
+          - op: add
+            name: telemetrytransformationrule/id.yaml
+            content: |
+              kind: Dash0TelemetryTransformationRule
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/id: 11111111-1111-4111-8111-111111111111
+              spec:
+                enabled: true
+                display:
+                  name: checkout
+                signal: logs
+                context: log
+                priority: 100
+                transformations:
+                  - name: t
+                    statements:
+                      - set(attributes["a"], "b")
+          - op: add
+            name: checkrule/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: CheckRule
+              name: inferred
+              expression: up == 0
+          - op: add
+            name: checkrule/origin.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: CheckRule
+              name: checkout
+              expression: up == 0
+              labels:
+                dash0.com/origin: o
+          - op: add
+            name: dashboard/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dashboard
+              metadata:
+                name: inferred
+              spec:
+                display:
+                  name: inferred
+          - op: add
+            name: ephemeraldashboard/inferred.yaml
+            content: |
+              kind: EphemeralDashboard
+              metadata:
+                name: inferred
+              spec:
+                ttl: 1d
+                display:
+                  name: inferred
+          - op: add
+            name: generativeaievaluation/inferred.yaml
+            content: |
+              kind: Dash0GenerativeAiEvaluation
+              metadata:
+                name: inferred
+              spec:
+                display:
+                  name: inferred
+                enabled: true
+                judge:
+                  model: standard
+                  output:
+                    kind: boolean
+                  systemPrompt: s
+                  userPrompt: u
+                match:
+                  filters:
+                    - key: gen_ai.operation.name
+                      operator: is_set
+                sample:
+                  rate: 0.25
+          - op: add
+            name: notificationchannel/id.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dash0NotificationChannel
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/id: 11111111-1111-4111-8111-111111111111
+              spec:
+                type: slack
+          - op: add
+            name: notificationchannel/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dash0NotificationChannel
+              metadata:
+                name: inferred
+              spec:
+                type: slack
+          - op: add
+            name: persesdashboard/inferred.yaml
+            content: |
+              apiVersion: perses.dev/v1alpha1
+              kind: PersesDashboard
+              metadata:
+                name: inferred
+              spec:
+                display:
+                  name: inferred
+                duration: 5m
+                panels: {}
+          - op: add
+            name: persesdashboard/origin.yaml
+            content: |
+              apiVersion: perses.dev/v1alpha1
+              kind: PersesDashboard
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/origin: o
+              spec:
+                display:
+                  name: checkout
+                duration: 5m
+                panels: {}
+          - op: add
+            name: prometheusrule/inferred.yaml
+            content: |
+              apiVersion: monitoring.coreos.com/v1
+              kind: PrometheusRule
+              metadata:
+                name: inferred
+              spec:
+                groups:
+                  - name: g
+                    rules:
+                      - alert: a
+                        expr: up == 0
+                      - record: r
+                        expr: up
+          - op: add
+            name: prometheusrule/multi-alert.yaml
+            content: |
+              apiVersion: monitoring.coreos.com/v1
+              kind: PrometheusRule
+              metadata:
+                name: multi
+                labels:
+                  dash0.com/id: m
+              spec:
+                groups:
+                  - name: g
+                    rules:
+                      - alert: a
+                        expr: up == 0
+                      - alert: b
+                        expr: up == 1
+          - op: add
+            name: prometheusrule/origin.yaml
+            content: |
+              apiVersion: monitoring.coreos.com/v1
+              kind: PrometheusRule
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/origin: o
+              spec:
+                groups:
+                  - name: g
+                    rules:
+                      - alert: a
+                        expr: up == 0
+                      - record: r
+                        expr: up
+          - op: add
+            name: sampling/inferred.yaml
+            content: |
+              kind: Dash0Sampling
+              metadata:
+                name: inferred
+              spec:
+                display:
+                  name: inferred
+                enabled: false
+                conditions:
+                  kind: error
+                  spec: {}
+          - op: add
+            name: signaltometrics/inferred.yaml
+            content: |
+              kind: Dash0SignalToMetrics
+              metadata:
+                name: inferred
+              spec:
+                display:
+                  name: inferred
+                enabled: true
+                match:
+                  signal: logs
+                  filters: []
+                output:
+                  name: m
+                  interval: 1m
+          - op: add
+            name: skill/inferred.yaml
+            content: |
+              kind: Dash0Skill
+              metadata: {}
+              spec:
+                files:
+                  - relativePath: SKILL.md
+                    content: |
+                      ---
+                      name: inferred
+                      description: d
+                      ---
+          - op: add
+            name: slo/inferred.yaml
+            content: |
+              apiVersion: openslo.com/v1
+              kind: SLO
+              metadata:
+                name: inferred
+              spec: {}
+          - op: add
+            name: spamfilter/inferred.yaml
+            content: |
+              apiVersion: v1alpha1
+              kind: Dash0SpamFilter
+              metadata:
+                name: inferred
+              spec:
+                contexts: [log]
+                filter: []
+          - op: add
+            name: syntheticcheck/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: SyntheticCheck
+              metadata:
+                name: inferred
+              spec: {}
+          - op: add
+            name: syntheticcheck/origin.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: SyntheticCheck
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/origin: o
+              spec: {}
+          - op: add
+            name: team/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dash0Team
+              metadata:
+                name: inferred
+              spec:
+                display:
+                  name: inferred
+          - op: add
+            name: telemetrytransformationrule/inferred.yaml
+            content: |
+              kind: Dash0TelemetryTransformationRule
+              metadata:
+                name: inferred
+              spec:
+                enabled: true
+                display:
+                  name: inferred
+                signal: logs
+                context: log
+                priority: 100
+                transformations:
+                  - name: t
+                    statements:
+                      - set(attributes["a"], "b")
+          - op: add
+            name: timeseriesaggregation/id.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dash0TimeSeriesAggregation
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/id: 11111111-1111-4111-8111-111111111111
+              spec: {}
+          - op: add
+            name: timeseriesaggregation/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: Dash0TimeSeriesAggregation
+              metadata:
+                name: inferred
+              spec: {}
+          - op: add
+            name: view/inferred.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: View
+              metadata:
+                name: inferred
+              spec: {}
+          - op: add
+            name: view/origin.yaml
+            content: |
+              apiVersion: dash0.com/v1alpha1
+              kind: View
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/origin: o
+              spec: {}
       - message: "remove every document"
         changes:
           - op: delete
@@ -408,6 +749,8 @@ spec:
           - op: delete
             name: dataset/id.yaml
           - op: delete
+            name: dataset/slug.yaml
+          - op: delete
             name: skill/origin.yaml
           - op: delete
             name: skill/id.yaml
@@ -425,3 +768,57 @@ spec:
             name: sampling/origin.yaml
           - op: delete
             name: sampling/id.yaml
+          - op: delete
+            name: telemetrytransformationrule/origin.yaml
+          - op: delete
+            name: telemetrytransformationrule/id.yaml
+          - op: delete
+            name: checkrule/inferred.yaml
+          - op: delete
+            name: checkrule/origin.yaml
+          - op: delete
+            name: dashboard/inferred.yaml
+          - op: delete
+            name: ephemeraldashboard/inferred.yaml
+          - op: delete
+            name: generativeaievaluation/inferred.yaml
+          - op: delete
+            name: notificationchannel/id.yaml
+          - op: delete
+            name: notificationchannel/inferred.yaml
+          - op: delete
+            name: persesdashboard/inferred.yaml
+          - op: delete
+            name: persesdashboard/origin.yaml
+          - op: delete
+            name: prometheusrule/inferred.yaml
+          - op: delete
+            name: prometheusrule/multi-alert.yaml
+          - op: delete
+            name: prometheusrule/origin.yaml
+          - op: delete
+            name: sampling/inferred.yaml
+          - op: delete
+            name: signaltometrics/inferred.yaml
+          - op: delete
+            name: skill/inferred.yaml
+          - op: delete
+            name: slo/inferred.yaml
+          - op: delete
+            name: spamfilter/inferred.yaml
+          - op: delete
+            name: syntheticcheck/inferred.yaml
+          - op: delete
+            name: syntheticcheck/origin.yaml
+          - op: delete
+            name: team/inferred.yaml
+          - op: delete
+            name: telemetrytransformationrule/inferred.yaml
+          - op: delete
+            name: timeseriesaggregation/id.yaml
+          - op: delete
+            name: timeseriesaggregation/inferred.yaml
+          - op: delete
+            name: view/inferred.yaml
+          - op: delete
+            name: view/origin.yaml

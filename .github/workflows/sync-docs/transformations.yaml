@@ -80,7 +80,7 @@ files:
   - source: docs/github-actions.md
     target: dash0/miscellaneous/tooling/dash0-cli/github-actions/about.md
     title: About GitHub Actions
-    description: How to use the dash0 CLI from GitHub Actions workflows via the setup, send-log-event, and sync-assets composite actions shipped in this repository.
+    description: How to use the dash0 CLI from GitHub Actions workflows via the setup, send-log-event, sync-assets, and preview-dashboards composite actions shipped in this repository.
     tags:
       - github-actions
       - dash0-cli
@@ -97,6 +97,10 @@ files:
         type: replace-regex
         find: '\]\(\.\./\.github/actions/sync-assets/README\.md\)'
         replace: '](sync-assets)'
+      - description: rewrite the cross-repo relative link to the preview-dashboards action README into a sibling website page link
+        type: replace-regex
+        find: '\]\(\.\./\.github/actions/preview-dashboards/README\.md\)'
+        replace: '](preview-dashboards)'
 
   - source: .github/actions/setup/README.md
     target: dash0/miscellaneous/tooling/dash0-cli/github-actions/setup.md
@@ -136,6 +140,20 @@ files:
     tags:
       - github-actions
       - infrastructure-as-code
+      - dash0-cli
+    transformations:
+      - description: rewrite the "../setup/README.md" cross-action link to the sibling website page
+        type: replace-regex
+        find: '\]\(\.\./setup/README\.md\)'
+        replace: '](setup.md)'
+
+  - source: .github/actions/preview-dashboards/README.md
+    target: dash0/miscellaneous/tooling/dash0-cli/github-actions/preview-dashboards.md
+    title: Preview Dash0 Dashboards
+    description: Composite GitHub Action that previews the dashboards of a pull request as ephemeral dashboards in Dash0 and comments the preview links on the pull request.
+    tags:
+      - github-actions
+      - dashboards
       - dash0-cli
     transformations:
       - description: rewrite the "../setup/README.md" cross-action link to the sibling website page

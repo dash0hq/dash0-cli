@@ -33,7 +33,6 @@ func ImportView(ctx context.Context, apiClient dash0api.Client, view *dash0api.V
 // ImportView would write. It returns any preflight error other than "not
 // found"; Key is empty when the id read failed, because the write has no target.
 func PlanView(ctx context.Context, apiClient dash0api.Client, view *dash0api.ViewDefinition, dataset *string) (ImportPlan, error) {
-	// StripViewServerFields clears the origin, so read the identity first.
 	identity := ViewIdentity(view, dataset)
 	dash0api.StripViewServerFields(view)
 	get := func(ctx context.Context, key string) (*dash0api.ViewDefinition, error) {

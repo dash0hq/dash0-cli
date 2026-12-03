@@ -131,6 +131,7 @@ func marshalForDiff(asset any) (string, error) {
 		// instead of "no changes". Stripping both sides makes the comparison
 		// reflect only the user-authored document.
 		dash0api.StripSLOServerFields(&s)
+		ClearUpdateOrigin(&s)
 		stripped = &s
 	case *dash0api.GenerativeAiEvaluationDefinition:
 		var e dash0api.GenerativeAiEvaluationDefinition
@@ -155,31 +156,54 @@ func marshalForDiff(asset any) (string, error) {
 		// here is the origin, so a hand-authored file never carries an id, and
 		// keeping it would show up as a phantom removal in `update --dry-run`.
 		dash0api.ClearTimeSeriesAggregationID(&a)
+		ClearUpdateOrigin(&a)
 		stripped = &a
 	case *dash0api.SignalToMetricsDefinition:
 		var r dash0api.SignalToMetricsDefinition
 		if err := dash0yaml.Unmarshal(jsonBytes, &r); err != nil {
 			return "", fmt.Errorf("failed to unmarshal signal-to-metrics rule: %w", err)
 		}
-		// The strip drops the version, timestamps, dataset, and origin, which
-		// the server sets on every write. It keeps the id on purpose, so clear
-		// it too: a hand-written document upserted by origin carries no id, and
-		// keeping it would show up as a phantom removal in the diff.
+		// The strip drops the version, timestamps, and dataset, which the
+		// server sets on every write, and the body never carries the origin.
+		// The strip keeps the id on purpose, so clear it too: a hand-written
+		// document upserted by origin carries no id, and keeping it would show
+		// up as a phantom removal in the diff.
 		dash0api.StripSignalToMetricsServerFields(&r)
 		dash0api.ClearSignalToMetricsID(&r)
+		ClearUpdateOrigin(&r)
 		stripped = &r
 	case *dash0api.SamplingDefinition:
 		var r dash0api.SamplingDefinition
 		if err := dash0yaml.Unmarshal(jsonBytes, &r); err != nil {
 			return "", fmt.Errorf("failed to unmarshal sampling rule: %w", err)
 		}
-		// The strip drops the version, source, dataset, and origin labels,
-		// which the server sets on every write. It keeps the id on purpose, so
-		// clear it too: a document upserted by origin carries no id, and keeping
-		// it would show up as a phantom removal in the diff.
+		// The strip drops the version, source, and dataset labels, which the
+		// server sets on every write, and the body never carries the origin.
+		// The strip keeps the id on purpose, so clear it too: a document
+		// upserted by origin carries no id, and keeping it would show up as a
+		// phantom removal in the diff.
 		dash0api.StripSamplingRuleServerFields(&r)
 		dash0api.ClearSamplingRuleID(&r)
+		ClearUpdateOrigin(&r)
 		stripped = &r
+	case *dash0api.TelemetryTransformationRuleDefinition:
+		rule, err := ParseTelemetryTransformationRule(jsonBytes)
+		if err != nil {
+			return "", err
+		}
+		rule.Metadata.Labels = nil
+		rule.Metadata.Annotations = nil
+		if rule.Spec.Priority == nil {
+			priority := 200
+			rule.Spec.Priority = &priority
+		}
+		if rule.Spec.Conditions != nil && len(*rule.Spec.Conditions) == 0 {
+			rule.Spec.Conditions = nil
+		}
+		if rule.Spec.Examples != nil && len(*rule.Spec.Examples) == 0 {
+			rule.Spec.Examples = nil
+		}
+		stripped = rule
 	case *dash0api.AwsMetricScrapeConfigDefinition:
 		var c dash0api.AwsMetricScrapeConfigDefinition
 		if err := dash0yaml.Unmarshal(jsonBytes, &c); err != nil {

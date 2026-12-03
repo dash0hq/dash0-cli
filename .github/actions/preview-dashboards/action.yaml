@@ -1,0 +1,261 @@
+name: 'Preview Dash0 Dashboards'
+description: 'Create Dash0 ephemeral dashboard previews for a pull request and comment their links on it'
+author: 'Dash0'
+
+branding:
+  icon: 'eye'
+  color: 'orange'
+
+inputs:
+  # -- CLI installation --
+
+  cli-version:
+    description: >-
+      Dash0 CLI version to install (e.g., "1.25.0" or omit for latest).
+      Minimum supported version is 1.23.0, which introduced `dashboards preview`.
+      Ignored if the CLI is already on PATH (e.g., via the setup action).
+    required: false
+    default: ''
+
+  # -- Connection --
+
+  api-url:
+    description: >-
+      Dash0 API URL (e.g., "https://api.us-west-2.aws.dash0.com").
+      Find yours at https://app.dash0.com/goto/settings/endpoints?endpoint_type=api_http.
+      Overrides the value from the active CLI profile.
+    required: false
+    default: ''
+
+  auth-token:
+    description: >-
+      Dash0 auth token (e.g., "auth_xxx").
+      Get one from https://app.dash0.com/goto/settings/auth-tokens.
+      You should store this in a GitHub secret.
+      Overrides the value from the active CLI profile.
+    required: false
+    default: ''
+
+  dataset:
+    description: >-
+      Dash0 dataset name (e.g., "production").
+      Defaults to "default" if omitted.
+      Overrides the value from the active CLI profile.
+    required: false
+    default: ''
+
+  # -- Preview --
+
+  path:
+    description: 'Path to a file or directory containing dashboard definitions to preview (mirrors `dashboards preview -f`).'
+    required: true
+
+  ttl:
+    description: 'How long each preview lives after its latest write, as a duration such as 12h or 7d.'
+    required: false
+    default: '1d'
+
+  prefix:
+    description: >-
+      Prefix for the name of each preview, which also keeps the previews of different prefixes apart.
+      Defaults to "pr-<pull request number>" on a pull request, and to no prefix otherwise.
+    required: false
+    default: ''
+
+  comment:
+    description: 'When "true", posts the preview links as a comment on the pull request, and updates that comment on later runs.'
+    required: false
+    default: 'true'
+
+outputs:
+  previews:
+    description: 'JSON array of previews, each `{"name", "id", "action", "url", "current"}`, as printed by `dash0 dashboards preview -o json`. Empty when the action skipped.'
+    value: ${{ steps.preview.outputs.previews }}
+  preview-count:
+    description: 'Number of previews created or updated. Empty when the action skipped.'
+    value: ${{ steps.preview.outputs.preview-count }}
+
+runs:
+  using: 'composite'
+  steps:
+    # -- CLI installation (skipped if already on PATH, e.g., via the setup action) --
+
+    - name: Resolve Dash0 CLI version
+      id: resolve-version
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+        SKIP_IF_ON_PATH: 'true'
+        MIN_VERSION: '1.23.0'
+      run: bash "${{ github.action_path }}/../lib/resolve-cli-version.sh"
+
+    - name: Restore Dash0 CLI from cache
+      if: steps.resolve-version.outputs.skip-install != 'true'
+      id: cache-dash0-cli
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.dash0/bin/dash0
+        key: setup-dash0-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve-version.outputs.version }}
+
+    - name: Download Dash0 CLI
+      if: steps.resolve-version.outputs.skip-install != 'true' && steps.cache-dash0-cli.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CLI_VERSION: ${{ steps.resolve-version.outputs.version }}
+      run: bash "${{ github.action_path }}/../lib/download-cli.sh"
+
+    - name: Add Dash0 CLI to PATH
+      if: steps.resolve-version.outputs.skip-install != 'true'
+      shell: bash
+      run: echo "$HOME/.dash0/bin" >> "$GITHUB_PATH"
+
+    - name: Save Dash0 CLI to cache
+      if: steps.resolve-version.outputs.skip-install != 'true' && steps.cache-dash0-cli.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.dash0/bin/dash0
+        key: setup-dash0-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve-version.outputs.version }}
+
+    # -- Ensure a profile exists --
+
+    - name: Create or update Dash0 profile
+      shell: bash
+      env:
+        INPUT_API_URL: ${{ inputs.api-url }}
+        INPUT_AUTH_TOKEN: ${{ inputs.auth-token }}
+        INPUT_DATASET: ${{ inputs.dataset }}
+        # Fork pull requests get no secrets; the next step turns that case into a skip.
+        REQUIRE_PROFILE: 'false'
+      run: |
+        export PATH="$HOME/.dash0/bin:$PATH"
+        bash "${{ github.action_path }}/../lib/ensure-profile.sh"
+
+    - name: Check credentials
+      id: credentials
+      shell: bash
+      env:
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.dash0/bin:$PATH"
+
+        CONFIG=$(dash0 config show -o json)
+        AUTH_TOKEN=$(echo "$CONFIG" | jq -r '.authToken.value // empty')
+        API_URL=$(echo "$CONFIG" | jq -r '.apiUrl.value // empty')
+        if [ -n "$AUTH_TOKEN" ]; then
+          if [ -z "$API_URL" ]; then
+            echo "::error::No Dash0 API URL is available. Pass api-url, or run the setup action first."
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ]; then
+          echo "::warning::No Dash0 auth token is available, which is expected on a pull request from a fork, because GitHub does not pass secrets to it. Skipping the dashboard previews."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "::error::No Dash0 auth token is available. Pass auth-token, or run the setup action first."
+        exit 1
+
+    # -- Create or update the previews --
+
+    - name: Preview dashboards
+      id: preview
+      if: steps.credentials.outputs.skip != 'true'
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_TTL: ${{ inputs.ttl }}
+        INPUT_PREFIX: ${{ inputs.prefix }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.dash0/bin:$PATH"
+
+        PREFIX="$INPUT_PREFIX"
+        if [ -z "$PREFIX" ] && [ -n "$PR_NUMBER" ]; then
+          PREFIX="pr-$PR_NUMBER"
+        fi
+
+        ARGS=(-f "$INPUT_PATH" --ttl "$INPUT_TTL" -o json)
+        if [ -n "$PREFIX" ]; then
+          ARGS+=(--prefix "$PREFIX")
+        fi
+
+        # A pull request that removes the last dashboard under the path still has to update its comment,
+        # but the CLI fails when it finds no dashboard to preview.
+        ERRORS=$(mktemp)
+        if [ ! -e "$INPUT_PATH" ]; then
+          echo "::warning::$INPUT_PATH does not exist, so there are no dashboards to preview."
+          PREVIEWS='[]'
+        elif OUTPUT=$(dash0 --experimental dashboards preview "${ARGS[@]}" 2> "$ERRORS"); then
+          cat "$ERRORS" >&2
+          PREVIEWS=$(echo "$OUTPUT" | jq -c .)
+        elif grep -qE 'no Dashboard or PersesDashboard found|no \.yaml or \.yml files found' "$ERRORS"; then
+          echo "::warning::$INPUT_PATH contains no Dashboard or PersesDashboard to preview."
+          PREVIEWS='[]'
+        else
+          cat "$ERRORS" >&2
+          exit 1
+        fi
+
+        DATASET=$(dash0 config show -o json | jq -r '.dataset.value // empty')
+        {
+          echo "previews=$PREVIEWS"
+          echo "preview-count=$(echo "$PREVIEWS" | jq 'length')"
+          echo "prefix=$PREFIX"
+          echo "dataset=$DATASET"
+        } >> "$GITHUB_OUTPUT"
+
+    # -- Comment on the pull request --
+
+    - name: Comment on the pull request
+      if: steps.credentials.outputs.skip != 'true' && inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_TTL: ${{ inputs.ttl }}
+        PREVIEWS: ${{ steps.preview.outputs.previews }}
+        PREFIX: ${{ steps.preview.outputs.prefix }}
+        DATASET: ${{ steps.preview.outputs.dataset }}
+      run: |
+        set -euo pipefail
+
+        # Runs of this action with another path, dataset, or prefix keep one comment each.
+        MARKER="<!-- dash0-preview-dashboards path=$INPUT_PATH dataset=$DATASET prefix=$PREFIX -->"
+
+        # Only github-actions[bot] comments can be edited with github.token.
+        COMMENT_ID=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+          | jq -rs --arg marker "$MARKER" \
+            '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))] | first | .id // empty')
+
+        if [ "$(echo "$PREVIEWS" | jq 'length')" = "0" ]; then
+          if [ -z "$COMMENT_ID" ]; then
+            echo "No dashboards to preview; not posting a comment."
+            exit 0
+          fi
+          TABLE="No dashboards to preview in \`$INPUT_PATH\`."
+        else
+          TABLE=$(echo "$PREVIEWS" | jq -r '
+            # The names come from the pull request, so they render as code and cannot add links, images, or mentions.
+            def cell: gsub("[`<\n]"; " ") | gsub("\\|"; "\\|") | "`\(.)`";
+            "| Dashboard | Status | Preview | Current |",
+            "|-----------|--------|---------|---------|",
+            (.[] | "| \(.name | cell) | \(if .current then "UPDATED" else "NEW" end) | [Open](\(.url)) | \(if .current then "[Open](\(.current))" else "-" end) |")')
+        fi
+
+        BODY=$(printf '%s\n### Dash0 dashboard previews\n\n%s\n\nEach preview expires %s after the latest run of this check.\n' \
+          "$MARKER" "$TABLE" "$INPUT_TTL")
+
+        if [ -n "$COMMENT_ID" ]; then
+          gh api --method PATCH "repos/$REPO/issues/comments/$COMMENT_ID" -f body="$BODY" > /dev/null
+          echo "Updated comment $COMMENT_ID."
+        else
+          gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$BODY" > /dev/null
+          echo "Posted a new comment."
+        fi

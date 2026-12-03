@@ -214,6 +214,31 @@ var kinds = map[string]kindBehavior{
 		},
 		idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
 	},
+	"telemetrytransformationrule": {
+		displayName: "Telemetry transformation rule",
+		decodeHeader: func(data []byte) (string, string, error) {
+			rule, err := ParseTelemetryTransformationRule(data)
+			if err != nil {
+				return "", "", err
+			}
+			id := GetTelemetryTransformationRuleOrigin(rule)
+			if id == "" {
+				id = dash0api.GetTelemetryTransformationRuleID(rule)
+			}
+			return dash0api.GetTelemetryTransformationRuleName(rule), id, nil
+		},
+		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
+			rule, err := ParseTelemetryTransformationRule(doc.Raw)
+			if err != nil {
+				return nil, err
+			}
+			result, err := ImportTelemetryTransformationRule(ctx, apiClient, rule, dataset)
+			if err != nil {
+				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "telemetry transformation rule", AssetName: dash0api.GetTelemetryTransformationRuleName(rule)})
+			}
+			return []AppliedAsset{{Kind: "Dash0TelemetryTransformationRule", ImportResult: result}}, nil
+		},
+	},
 	"team": {
 		displayName: "Team",
 		decodeHeader: header(func(team *dash0api.TeamDefinitionV1Alpha1) (string, string) {
