@@ -27,6 +27,7 @@
 ### Eval documents (experimental)
 
 An eval (generative AI evaluation) uses a judge model to score a sample of the generative AI spans in a dataset.
+The `standard` judge model is deprecated; use `light` for new evals.
 `dash0 --experimental evals` manages evals with the five standard subcommands, and `apply` accepts `kind: Dash0GenerativeAiEvaluation` (see the [YAML example](#asset-yaml-formats)).
 The command is also available under the alias `generative-ai-evaluations`.
 
@@ -107,7 +108,7 @@ spec:
     description: Judges whether the answer addresses the question.
   enabled: true
   judge:
-    model: standard
+    model: light
     output:
       kind: boolean
     systemPrompt: You judge whether an answer is relevant to the question.
