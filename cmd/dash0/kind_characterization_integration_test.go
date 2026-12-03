@@ -173,11 +173,6 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.stored[r.URL.Path] = body
 		_, _ = w.Write(body)
-	case http.MethodPost:
-		for _, key := range writtenKeys(body) {
-			f.stored[r.URL.Path+"/"+key] = body
-		}
-		_, _ = w.Write(body)
 	case http.MethodDelete:
 		_, _ = w.Write([]byte(`{}`))
 	}
@@ -201,27 +196,6 @@ func withCreatedAtAnnotation(body []byte) []byte {
 		return body
 	}
 	return annotated
-}
-
-// writtenKeys returns every identifier a created asset can be read back by.
-func writtenKeys(body []byte) []string {
-	var document struct {
-		ID       string `json:"id"`
-		Metadata struct {
-			Labels map[string]string `json:"labels"`
-		} `json:"metadata"`
-		Spec struct {
-			Slug string `json:"slug"`
-		} `json:"spec"`
-	}
-	_ = json.Unmarshal(body, &document)
-	var keys []string
-	for _, key := range []string{document.ID, document.Metadata.Labels["dash0.com/id"], document.Metadata.Labels["dash0.com/origin"], document.Spec.Slug} {
-		if key != "" {
-			keys = append(keys, key)
-		}
-	}
-	return keys
 }
 
 // cliRun is what one CLI invocation printed and sent.
