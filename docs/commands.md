@@ -1559,7 +1559,7 @@ Dash0 stops scraping CloudWatch metrics for that integration, and the integratio
 
 A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.
 The repository and its earlier settings versions are kept.
-`--since` finds the document by its `dash0.com/id` label, or by its `metadata.name` slug when it has no label; a slug AutoMerge no longer observes counts as already reset.
+`--since` finds the document by its `dash0.com/id` label, or by its `metadata.name` slug when it has no label, and matches slugs case-insensitively. A file that only switches between the slug and the id label, or only changes the case of the slug, still names the same repository and is not reset. A slug AutoMerge no longer observes counts as already reset.
 
 A removed `Dash0Sampling` document's delete is permanent, and deleting the last enabled rule of a dataset turns sampling off.
 In agent mode, a `--since` run that would delete a sampling rule requires an explicit `--force`, as `sampling-rules delete` does, and otherwise refuses before it applies anything.
