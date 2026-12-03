@@ -245,7 +245,19 @@ func withCreatedAtAnnotation(body []byte) []byte {
 	return annotated
 }
 
-// cliRun is what one CLI invocation printed and sent.
+// normalizedJSON returns body with its object keys sorted, so a request body
+// compares by content.
+func normalizedJSON(t *testing.T, body []byte) string {
+	t.Helper()
+	var value any
+	require.NoError(t, json.Unmarshal(body, &value))
+	normalized, err := json.Marshal(value)
+	require.NoError(t, err)
+	return string(normalized)
+}
+
+// cliRun is what one CLI invocation printed and sent. Each request is
+// "METHOD path?query", and a PUT is followed by its body.
 type cliRun struct {
 	stdout   string
 	stderr   string
@@ -278,6 +290,9 @@ func runCLI(t *testing.T, server *testutil.MockServer, placeholders map[string]s
 		line := request.Method + " " + request.Path
 		if request.Query != "" {
 			line += "?" + request.Query
+		}
+		if request.Method == http.MethodPut {
+			line += " " + normalizedJSON(t, request.Body)
 		}
 		run.requests = append(run.requests, line)
 	}
@@ -1916,7 +1931,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Dashboard \"checkout\" (o) created\n",
 				requests: []string{
 					"GET /api/dashboards/o?dataset=ds",
-					"PUT /api/dashboards/o?dataset=ds",
+					"PUT /api/dashboards/o?dataset=ds {\"kind\":\"Dashboard\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"checkout\"}}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -1969,7 +1984,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+    name: changed\n",
 				requests: []string{
 					"GET /api/dashboards/o?dataset=ds",
-					"PUT /api/dashboards/o?dataset=ds",
+					"PUT /api/dashboards/o?dataset=ds {\"kind\":\"Dashboard\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"display\":{\"name\":\"changed\"}}}",
 				},
 			},
 		},
@@ -2023,7 +2038,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Ephemeral dashboard \"checkout\" (o) created\n",
 				requests: []string{
 					"GET /api/dashboards/o?dataset=ds",
-					"PUT /api/dashboards/o?dataset=ds",
+					"PUT /api/dashboards/o?dataset=ds {\"kind\":\"EphemeralDashboard\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"checkout\"},\"ttl\":\"1d\"}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2078,7 +2093,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   ttl: 1d\n",
 				requests: []string{
 					"GET /api/dashboards/o?dataset=ds",
-					"PUT /api/dashboards/o?dataset=ds",
+					"PUT /api/dashboards/o?dataset=ds {\"kind\":\"EphemeralDashboard\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"display\":{\"name\":\"changed\"},\"ttl\":\"1d\"}}",
 				},
 			},
 		},
@@ -2132,7 +2147,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Check rule \"checkout\" (11111111-1111-4111-8111-111111111111) created\n",
 				requests: []string{
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds {\"expression\":\"up == 0\",\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"checkout\"}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2177,7 +2192,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+name: changed\n",
 				requests: []string{
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds {\"expression\":\"up == 0\",\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"changed\"}",
 				},
 			},
 		},
@@ -2234,7 +2249,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
-					"PUT /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
+					"PUT /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds {\"kind\":\"SyntheticCheck\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\"},\"name\":\"checkout\"},\"spec\":{\"enabled\":false,\"notifications\":{\"channels\":null},\"plugin\":null,\"retries\":null,\"schedule\":{\"interval\":\"\",\"locations\":null,\"strategy\":\"\"}}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2283,7 +2298,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   name: checkout\n",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds {\"kind\":\"SyntheticCheck\",\"metadata\":{\"annotations\":{\"dash0.com/folder-path\":\"/changed\"},\"labels\":{\"dash0.com/id\":\"11111111-1111-4111-8111-111111111111\"},\"name\":\"checkout\"},\"spec\":{\"enabled\":false,\"notifications\":{\"channels\":null},\"plugin\":null,\"retries\":null,\"schedule\":{\"interval\":\"\",\"locations\":null,\"strategy\":\"\"}}}",
 				},
 			},
 		},
@@ -2337,7 +2352,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "SLO \"checkout\" created\n",
 				requests: []string{
 					"GET /api/slos/o?dataset=ds",
-					"PUT /api/slos/o?dataset=ds",
+					"PUT /api/slos/o?dataset=ds {\"apiVersion\":\"openslo.com/v1\",\"kind\":\"SLO\",\"metadata\":{\"labels\":{},\"name\":\"checkout\"},\"spec\":{\"budgetingMethod\":\"\",\"objectives\":null}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2380,7 +2395,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  name: changed\n",
 				requests: []string{
 					"GET /api/slos/o?dataset=ds",
-					"PUT /api/slos/o?dataset=ds",
+					"PUT /api/slos/o?dataset=ds {\"apiVersion\":\"openslo.com/v1\",\"kind\":\"SLO\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"budgetingMethod\":\"\",\"objectives\":null}}",
 				},
 			},
 		},
@@ -2437,7 +2452,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
-					"PUT /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
+					"PUT /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds {\"kind\":\"View\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"\"},\"type\":\"\"}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2486,7 +2501,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   name: checkout\n",
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/views/11111111-1111-4111-8111-111111111111?dataset=ds {\"kind\":\"View\",\"metadata\":{\"annotations\":{\"dash0.com/folder-path\":\"/changed\"},\"labels\":{\"dash0.com/id\":\"11111111-1111-4111-8111-111111111111\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"\"},\"type\":\"\"}}",
 				},
 			},
 		},
@@ -2552,10 +2567,10 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"Recording rule \"checkout\" created\n",
 				requests: []string{
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds {\"enabled\":true,\"expression\":\"up == 0\",\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"g - a\"}",
 					"GET /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
-					"PUT /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
+					"PUT /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds {\"apiVersion\":\"monitoring.coreos.com/v1\",\"kind\":\"PrometheusRule\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_dd2229d9c437266800ab5a5d1a8dd019\"},\"name\":\"checkout\"},\"spec\":{\"groups\":[{\"name\":\"g\",\"rules\":[{\"expr\":\"up\",\"record\":\"r\"}]}]}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2608,9 +2623,9 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"       record: r\n",
 				requests: []string{
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds {\"enabled\":true,\"expression\":\"up == 0\",\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"g - a\"}",
 					"GET /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds {\"apiVersion\":\"monitoring.coreos.com/v1\",\"kind\":\"PrometheusRule\",\"metadata\":{\"labels\":{},\"name\":\"checkout\"},\"spec\":{\"groups\":[{\"name\":\"g\",\"rules\":[{\"expr\":\"up + 1\",\"record\":\"r\"}]}]}}",
 				},
 			},
 		},
@@ -2667,7 +2682,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
-					"PUT /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
+					"PUT /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds {\"kind\":\"Dashboard\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"checkout\"},\"duration\":\"5m\",\"panels\":{}}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2722,7 +2737,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   duration: 5m\n",
 				requests: []string{
 					"GET /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"PUT /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"PUT /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds {\"kind\":\"Dashboard\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"display\":{\"name\":\"changed\"},\"duration\":\"5m\",\"panels\":{}}}",
 				},
 			},
 		},
@@ -2776,7 +2791,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Spam filter \"checkout\" created\n",
 				requests: []string{
 					"GET /api/spam-filters/o?dataset=ds",
-					"PUT /api/spam-filters/o?dataset=ds",
+					"PUT /api/spam-filters/o?dataset=ds {\"apiVersion\":\"v1alpha1\",\"kind\":\"Dash0SpamFilter\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"},\"name\":\"checkout\"},\"spec\":{\"contexts\":[\"log\"],\"filter\":[]}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2827,7 +2842,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   - log\n",
 				requests: []string{
 					"GET /api/spam-filters/o?dataset=ds",
-					"PUT /api/spam-filters/o?dataset=ds",
+					"PUT /api/spam-filters/o?dataset=ds {\"apiVersion\":\"v1alpha1\",\"kind\":\"Dash0SpamFilter\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"contexts\":[\"log\"],\"filter\":[]}}",
 				},
 			},
 		},
@@ -2881,7 +2896,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Notification channel \"checkout\" created\n",
 				requests: []string{
 					"GET /api/notification-channels/o",
-					"PUT /api/notification-channels/o",
+					"PUT /api/notification-channels/o {\"kind\":\"Dash0NotificationChannel\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"},\"name\":\"checkout\"},\"spec\":{\"config\":null,\"type\":\"slack\"}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -2930,7 +2945,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   type: slack\n",
 				requests: []string{
 					"GET /api/notification-channels/o",
-					"PUT /api/notification-channels/o",
+					"PUT /api/notification-channels/o {\"kind\":\"Dash0NotificationChannel\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"config\":null,\"type\":\"slack\"}}",
 				},
 			},
 		},
@@ -2984,7 +2999,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Team \"checkout\" created\n",
 				requests: []string{
 					"GET /api/teams/o",
-					"PUT /api/teams/o",
+					"PUT /api/teams/o {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0Team\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"color\":{\"from\":\"\",\"to\":\"\"},\"name\":\"checkout\"},\"members\":null}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3037,7 +3052,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+    name: changed\n",
 				requests: []string{
 					"GET /api/teams/o",
-					"PUT /api/teams/o",
+					"PUT /api/teams/o {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0Team\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"display\":{\"color\":{\"from\":\"\",\"to\":\"\"},\"name\":\"changed\"},\"members\":null}}",
 				},
 			},
 		},
@@ -3091,7 +3106,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Time series aggregation \"checkout\" created\n",
 				requests: []string{
 					"GET /api/time-series-aggregations/o?dataset=ds",
-					"PUT /api/time-series-aggregations/o?dataset=ds",
+					"PUT /api/time-series-aggregations/o?dataset=ds {\"kind\":\"Dash0TimeSeriesAggregation\",\"metadata\":{\"labels\":{},\"name\":\"checkout\"},\"spec\":{\"enabled\":false,\"match\":{\"metricNameMatcher\":{\"operator\":\"\"}},\"sample\":{\"interval\":\"\"}}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3138,7 +3153,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   enabled: false\n",
 				requests: []string{
 					"GET /api/time-series-aggregations/o?dataset=ds",
-					"PUT /api/time-series-aggregations/o?dataset=ds",
+					"PUT /api/time-series-aggregations/o?dataset=ds {\"kind\":\"Dash0TimeSeriesAggregation\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"enabled\":false,\"match\":{\"metricNameMatcher\":{\"operator\":\"\"}},\"sample\":{\"interval\":\"\"}}}",
 				},
 			},
 		},
@@ -3195,7 +3210,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
 					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
-					"PUT /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
+					"PUT /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0Dataset\",\"metadata\":{\"labels\":{\"dash0.com/id\":\"11111111-1111-4111-8111-111111111111\",\"dash0.com/origin\":\"dash0-cli_6607c9b6b409c12240c46a45369b2c8c\"},\"name\":\"checkout\"},\"spec\":{}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3210,6 +3225,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
+					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -3229,6 +3245,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
+					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
 				},
 			},
 			applyUpdate: cliRun{
@@ -3242,7 +3259,8 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  name: changed\n",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"PUT /api/datasets/11111111-1111-4111-8111-111111111111",
+					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
+					"PUT /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0Dataset\",\"metadata\":{\"labels\":{\"dash0.com/id\":\"11111111-1111-4111-8111-111111111111\"},\"name\":\"changed\"},\"spec\":{}}",
 				},
 			},
 		},
@@ -3296,7 +3314,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Agent0 skill \"checkout\" (o) created\n",
 				requests: []string{
 					"GET /api/agent0/custom-skills/o",
-					"PUT /api/agent0/custom-skills/o",
+					"PUT /api/agent0/custom-skills/o {\"kind\":\"Dash0Skill\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"}},\"spec\":{\"files\":[{\"content\":\"---\\nname: checkout\\ndescription: d\\n---\\n\",\"relativePath\":\"SKILL.md\"}]}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3353,7 +3371,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"     relativePath: SKILL.md\n",
 				requests: []string{
 					"GET /api/agent0/custom-skills/o",
-					"PUT /api/agent0/custom-skills/o",
+					"PUT /api/agent0/custom-skills/o {\"kind\":\"Dash0Skill\",\"metadata\":{\"labels\":{}},\"spec\":{\"files\":[{\"content\":\"---\\nname: changed\\ndescription: d\\n---\\n\",\"relativePath\":\"SKILL.md\"}]}}",
 				},
 			},
 		},
@@ -3407,7 +3425,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "AWS metric scrape config (11111111-1111-4111-8111-111111111111) created\n",
 				requests: []string{
 					"GET /api/aws-metric-scrape-configs/11111111-1111-4111-8111-111111111111",
-					"PUT /api/aws-metric-scrape-configs/11111111-1111-4111-8111-111111111111",
+					"PUT /api/aws-metric-scrape-configs/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsMetricScrapeConfig\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_870df0d7e94596e130ee639293026103\"}},\"spec\":{\"namespaces\":[]}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3456,7 +3474,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+    namespace: AWS/Lambda\n",
 				requests: []string{
 					"GET /api/aws-metric-scrape-configs/11111111-1111-4111-8111-111111111111",
-					"PUT /api/aws-metric-scrape-configs/11111111-1111-4111-8111-111111111111",
+					"PUT /api/aws-metric-scrape-configs/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsMetricScrapeConfig\",\"metadata\":{},\"spec\":{\"namespaces\":[{\"metrics\":[\"Errors\"],\"namespace\":\"AWS/Lambda\"}]}}",
 				},
 			},
 		},
@@ -3510,7 +3528,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Eval \"checkout\" created\n",
 				requests: []string{
 					"GET /api/generative-ai-evaluations/o?dataset=ds",
-					"PUT /api/generative-ai-evaluations/o?dataset=ds",
+					"PUT /api/generative-ai-evaluations/o?dataset=ds {\"kind\":\"Dash0GenerativeAiEvaluation\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"o\"},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"checkout\"},\"enabled\":true,\"judge\":{\"model\":\"standard\",\"output\":{\"kind\":\"boolean\"},\"systemPrompt\":\"s\",\"userPrompt\":\"u\"},\"match\":{\"filters\":[{\"key\":\"gen_ai.operation.name\",\"operator\":\"is_set\"}]},\"sample\":{\"rate\":0.25}}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3569,7 +3587,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"     model: standard\n",
 				requests: []string{
 					"GET /api/generative-ai-evaluations/o?dataset=ds",
-					"PUT /api/generative-ai-evaluations/o?dataset=ds",
+					"PUT /api/generative-ai-evaluations/o?dataset=ds {\"kind\":\"Dash0GenerativeAiEvaluation\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"display\":{\"name\":\"changed\"},\"enabled\":true,\"judge\":{\"model\":\"standard\",\"output\":{\"kind\":\"boolean\"},\"systemPrompt\":\"s\",\"userPrompt\":\"u\"},\"match\":{\"filters\":[{\"key\":\"gen_ai.operation.name\",\"operator\":\"is_set\"}]},\"sample\":{\"rate\":0.25}}}",
 				},
 			},
 		},
@@ -3623,7 +3641,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Signal-to-metrics rule \"checkout\" created\n",
 				requests: []string{
 					"GET /api/signal-to-metrics/o?dataset=ds",
-					"PUT /api/signal-to-metrics/o?dataset=ds",
+					"PUT /api/signal-to-metrics/o?dataset=ds {\"kind\":\"Dash0SignalToMetrics\",\"metadata\":{\"labels\":{},\"name\":\"checkout\"},\"spec\":{\"display\":{\"name\":\"checkout\"},\"enabled\":true,\"match\":{\"filters\":[],\"signal\":\"logs\"},\"output\":{\"interval\":\"1m\",\"name\":\"m\"}}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3680,7 +3698,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"     signal: logs\n",
 				requests: []string{
 					"GET /api/signal-to-metrics/o?dataset=ds",
-					"PUT /api/signal-to-metrics/o?dataset=ds",
+					"PUT /api/signal-to-metrics/o?dataset=ds {\"kind\":\"Dash0SignalToMetrics\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"display\":{\"name\":\"changed\"},\"enabled\":true,\"match\":{\"filters\":[],\"signal\":\"logs\"},\"output\":{\"interval\":\"1m\",\"name\":\"m\"}}}",
 				},
 			},
 		},
@@ -3734,7 +3752,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Sampling rule \"checkout\" created\n",
 				requests: []string{
 					"GET /api/sampling-rules/o?dataset=ds",
-					"PUT /api/sampling-rules/o?dataset=ds",
+					"PUT /api/sampling-rules/o?dataset=ds {\"kind\":\"Dash0Sampling\",\"metadata\":{\"labels\":{},\"name\":\"checkout\"},\"spec\":{\"conditions\":{\"kind\":\"error\",\"spec\":{}},\"display\":{\"name\":\"checkout\"},\"enabled\":false}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3791,7 +3809,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   enabled: false\n",
 				requests: []string{
 					"GET /api/sampling-rules/o?dataset=ds",
-					"PUT /api/sampling-rules/o?dataset=ds",
+					"PUT /api/sampling-rules/o?dataset=ds {\"kind\":\"Dash0Sampling\",\"metadata\":{\"labels\":{},\"name\":\"changed\"},\"spec\":{\"conditions\":{\"kind\":\"error\",\"spec\":{}},\"display\":{\"name\":\"changed\"},\"enabled\":false}}",
 				},
 			},
 		},
@@ -3845,7 +3863,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Telemetry transformation rule \"checkout\" created\n",
 				requests: []string{
 					"GET /api/telemetry-transformation-rules/o?dataset=ds",
-					"PUT /api/telemetry-transformation-rules/o?dataset=ds",
+					"PUT /api/telemetry-transformation-rules/o?dataset=ds {\"kind\":\"Dash0TelemetryTransformationRule\",\"metadata\":{\"labels\":{\"dash0.com/dataset\":\"ds\"},\"name\":\"checkout\"},\"spec\":{\"context\":\"log\",\"display\":{\"name\":\"checkout\"},\"enabled\":true,\"priority\":100,\"signal\":\"logs\",\"transformations\":[{\"name\":\"t\",\"statements\":[\"set(attributes[\\\"a\\\"], \\\"b\\\")\"]}]}}",
 				},
 			},
 			diffUpdate: cliRun{
@@ -3904,7 +3922,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   signal: logs\n",
 				requests: []string{
 					"GET /api/telemetry-transformation-rules/o?dataset=ds",
-					"PUT /api/telemetry-transformation-rules/o?dataset=ds",
+					"PUT /api/telemetry-transformation-rules/o?dataset=ds {\"kind\":\"Dash0TelemetryTransformationRule\",\"metadata\":{\"labels\":{\"dash0.com/dataset\":\"ds\"},\"name\":\"changed\"},\"spec\":{\"context\":\"log\",\"display\":{\"name\":\"changed\"},\"enabled\":true,\"priority\":100,\"signal\":\"logs\",\"transformations\":[{\"name\":\"t\",\"statements\":[\"set(attributes[\\\"a\\\"], \\\"b\\\")\"]}]}}",
 				},
 			},
 		},
