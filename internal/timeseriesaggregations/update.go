@@ -100,9 +100,10 @@ func runUpdate(ctx context.Context, args []string, flags *asset.FileInputFlags) 
 		})
 	}
 
-	// The origin label is stripped from the outbound body, matching the import
-	// path: the server takes the origin from the URL and ignores the body's id.
+	// The origin is not sent, matching the import path: the server takes the
+	// origin from the URL and ignores the body's id.
 	dash0api.StripTimeSeriesAggregationServerFields(aggregation)
+	asset.ClearUpdateOrigin(aggregation)
 
 	result, err := apiClient.UpdateTimeSeriesAggregation(ctx, key, aggregation, dataset)
 	if err != nil {

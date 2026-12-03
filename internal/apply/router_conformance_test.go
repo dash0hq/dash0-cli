@@ -32,6 +32,7 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/spamfilters"
 	"github.com/dash0hq/dash0-cli/internal/syntheticchecks"
 	"github.com/dash0hq/dash0-cli/internal/teams"
+	"github.com/dash0hq/dash0-cli/internal/telemetrytransformationrules"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/dash0hq/dash0-cli/internal/timeseriesaggregations"
 	"github.com/dash0hq/dash0-cli/internal/views"
@@ -131,6 +132,13 @@ var routedKinds = map[string]routedKind{
 		path: "/api/sampling-rules", fixture: "samplingrules/get_success.json", originInPath: true,
 		document: func(labels string) string {
 			return "kind: Dash0Sampling\nmetadata:\n  name: checkout\n" + labels + "spec:\n  display:\n    name: Shown in the UI\n  enabled: false\n  conditions:\n    kind: error\n    spec: {}\n"
+		},
+	},
+	"telemetrytransformationrule": {
+		path: "/api/telemetry-transformation-rules", fixture: "telemetrytransformationrules/get_success.json", originInPath: true,
+		document: func(labels string) string {
+			return "kind: Dash0TelemetryTransformationRule\nmetadata:\n  name: checkout\n" + labels +
+				"spec:\n  enabled: true\n  signal: logs\n  context: log\n  transformations:\n    - name: normalize\n      statements:\n        - 'set(severity_text, \"INFO\")'\n"
 		},
 	},
 	"skill": {
@@ -488,24 +496,25 @@ type routedUpdateCommand struct {
 
 // routedUpdateCommands is the `update -f` command of each kind in routedKinds.
 var routedUpdateCommands = map[string]routedUpdateCommand{
-	"dashboard":              {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
-	"ephemeraldashboard":     {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
-	"team":                   {teams.NewTeamsCmd, []string{"-X", "teams", "update"}},
-	"notificationchannel":    {notificationchannels.NewNotificationChannelsCmd, []string{"-X", "notification-channels", "update"}},
-	"timeseriesaggregation":  {timeseriesaggregations.NewTimeSeriesAggregationsCmd, []string{"time-series-aggregations", "update"}},
-	"spamfilter":             {spamfilters.NewSpamFiltersCmd, []string{"spam-filters", "update"}},
-	"slo":                    {slos.NewSlosCmd, []string{"slos", "update"}},
-	"generativeaievaluation": {evals.NewEvalsCmd, []string{"-X", "evals", "update"}},
-	"signaltometrics":        {signaltometricsrules.NewSignalToMetricsRulesCmd, []string{"signal-to-metrics-rules", "update"}},
-	"sampling":               {samplingrules.NewSamplingRulesCmd, []string{"sampling-rules", "update"}},
-	"skill":                  {agent0.NewAgent0Cmd, []string{"-X", "agent0", "skills", "update"}},
-	"view":                   {views.NewViewsCmd, []string{"views", "update"}},
-	"syntheticcheck":         {syntheticchecks.NewSyntheticChecksCmd, []string{"synthetic-checks", "update"}},
-	"checkrule":              {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
-	"persesdashboard":        {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
-	"prometheusrule":         {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
-	"dataset":                {datasets.NewDatasetsCmd, []string{"-X", "datasets", "update"}},
-	"awsmetricscrapeconfig":  {awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}},
+	"dashboard":                   {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
+	"ephemeraldashboard":          {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
+	"team":                        {teams.NewTeamsCmd, []string{"-X", "teams", "update"}},
+	"notificationchannel":         {notificationchannels.NewNotificationChannelsCmd, []string{"-X", "notification-channels", "update"}},
+	"timeseriesaggregation":       {timeseriesaggregations.NewTimeSeriesAggregationsCmd, []string{"time-series-aggregations", "update"}},
+	"spamfilter":                  {spamfilters.NewSpamFiltersCmd, []string{"spam-filters", "update"}},
+	"slo":                         {slos.NewSlosCmd, []string{"slos", "update"}},
+	"generativeaievaluation":      {evals.NewEvalsCmd, []string{"-X", "evals", "update"}},
+	"signaltometrics":             {signaltometricsrules.NewSignalToMetricsRulesCmd, []string{"signal-to-metrics-rules", "update"}},
+	"sampling":                    {samplingrules.NewSamplingRulesCmd, []string{"sampling-rules", "update"}},
+	"telemetrytransformationrule": {telemetrytransformationrules.NewTelemetryTransformationRulesCmd, []string{"telemetry-transformation-rules", "update"}},
+	"skill":                       {agent0.NewAgent0Cmd, []string{"-X", "agent0", "skills", "update"}},
+	"view":                        {views.NewViewsCmd, []string{"views", "update"}},
+	"syntheticcheck":              {syntheticchecks.NewSyntheticChecksCmd, []string{"synthetic-checks", "update"}},
+	"checkrule":                   {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
+	"persesdashboard":             {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
+	"prometheusrule":              {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
+	"dataset":                     {datasets.NewDatasetsCmd, []string{"-X", "datasets", "update"}},
+	"awsmetricscrapeconfig":       {awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}},
 	// A variant whose writes go to another endpoint has its own command.
 	"prometheusrule/recording": {recordingrules.NewRecordingRulesCmd, []string{"recording-rules", "update"}},
 }

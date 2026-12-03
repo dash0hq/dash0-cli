@@ -112,9 +112,10 @@ func runTest(ctx context.Context, flags *testFlags) error {
 		return err
 	}
 
-	// The server's own fields mean nothing to a simulation, and the dataset
-	// label would conflict with --dataset when they differ.
+	// The server's own fields and the origin mean nothing to a simulation, and
+	// the dataset label would conflict with --dataset when they differ.
 	dash0api.StripSignalToMetricsServerFields(rule)
+	asset.ClearUpdateOrigin(rule)
 
 	request := &dash0api.SignalToMetricsTestRequest{
 		Definition: *rule,
