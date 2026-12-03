@@ -1236,3 +1236,23 @@ func TestUpdateDataset_MinimalFileSendsStoredKindAndName(t *testing.T) {
 	assert.Equal(t, "Dash0Dataset", string(body.Kind))
 	assert.Equal(t, "Production", body.Metadata.Name)
 }
+
+func TestUpdateDataset_DryRunPermissionLevelMatchingStoredBundleIsNoChange(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	stored := map[string]any{
+		"apiVersion": "dash0.com/v1alpha1", "kind": "Dash0Dataset",
+		"metadata": map[string]any{"name": "Production", "labels": map[string]any{"dash0.com/id": "production"}},
+		"spec": map[string]any{"permissions": []any{map[string]any{"teamId": "team_a", "actions": []string{
+			"dataset:read", "dataset:createSyntheticCheck", "dataset:createCheckRule",
+			"dataset:createRecordingRuleGroup", "dataset:createSLO", "dataset:managePlatformVariablesAndSecrets",
+		}}}},
+	}
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+	yamlFile := writeYAML(t, "apiVersion: dash0.com/v1alpha1\nspec:\n  permissions:\n    - teamId: team_a\n      actions: [dataset:read, dataset:write]\n")
+
+	output, _, err := runCmd(t, server.URL, "-X", "datasets", "update", "production", "-f", yamlFile, "--dry-run")
+
+	require.NoError(t, err)
+	assert.Contains(t, output, `Dataset "Production": no changes`)
+}

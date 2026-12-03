@@ -2021,6 +2021,15 @@ spec:
     - role: basic_member
       actions:
         - dataset:read
+    - teamId: <team-id>
+      actions:
+        - dataset:read
+        - dataset:write
+    - userId: <user-id>
+      actions:
+        - dataset:read
+        - dataset:write
+        - dataset:delete
 ```
 
 `apiVersion` is required, and `dash0.com/v1alpha1` is the only supported value.
@@ -2033,6 +2042,19 @@ A retention class is the total number of days: `30d`, `60d`, `90d`, `120d`, `210
 `spec.privacy` sets IP address storage, geolocation storage, and redaction.
 `spec.processing` sets span-event conversion, semantic convention upgrades, and darkplane opt-ins.
 A dataset document has no telemetry filters; spam filters own them.
+
+`spec.permissions` grants access to a role, a team (`teamId`), or a user (`userId`).
+Each grant's `actions` can name one of the three permission levels of the Dash0 UI:
+
+| Level | `actions` |
+|-------|-----------|
+| View | `[dataset:read]` |
+| Edit | `[dataset:read, dataset:write]` |
+| Maintain | `[dataset:read, dataset:write, dataset:delete]` |
+
+Dash0 stores a level as the full list of actions it grants, and `get -o yaml` shows that list.
+`apply`, `diff`, and `datasets update` compare a level with the list it stands for, so applying the same document again reports no changes.
+Any other list of granular actions still works, and is stored and compared as written.
 
 Agent0 skill (organization-level, no `--dataset`, requires `--experimental` for the `agent0 skills` commands):
 
