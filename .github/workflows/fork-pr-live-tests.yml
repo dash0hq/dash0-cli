@@ -58,3 +58,14 @@ jobs:
       DASH0_API_URL: ${{ secrets.DASH0_API_URL }}
       DASH0_AUTH_TOKEN: ${{ secrets.DASH0_AUTH_TOKEN }}
       DASH0_DATASET: ${{ secrets.DASH0_DATASET }}
+
+  preview-dashboards:
+    needs: approve
+    uses: ./.github/workflows/test-preview-dashboards-action.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+      live-only: true
+    secrets:
+      DASH0_API_URL: ${{ secrets.DASH0_API_URL }}
+      DASH0_AUTH_TOKEN: ${{ secrets.DASH0_AUTH_TOKEN }}
+      DASH0_DATASET: ${{ secrets.DASH0_DATASET }}
