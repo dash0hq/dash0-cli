@@ -33,6 +33,12 @@ func kindDocument(t *testing.T, kind string) string {
 	if kindUpsertsByOrigin[kind] {
 		identifiers = updateWithOrigin
 	}
+	return kindDocumentWith(t, kind, identifiers)
+}
+
+// kindDocumentWith is kindDocument with the given identifiers.
+func kindDocumentWith(t *testing.T, kind string, identifiers updateIdentifiers) string {
+	t.Helper()
 	switch kind {
 	case "ephemeraldashboard":
 		return "kind: EphemeralDashboard\nmetadata:\n  name: checkout\n" + identifiers.labelBlock(false) + "spec:\n  ttl: 1d\n  display:\n    name: checkout\n"
@@ -108,7 +114,7 @@ func invalidKindDocument(t *testing.T, kind string) string {
 	case "ephemeraldashboard":
 		return "kind: EphemeralDashboard\nmetadata:\n  name: checkout\nspec:\n  display:\n    name: checkout\n"
 	case "checkrule":
-		return "apiVersion: dash0.com/v1alpha1\nkind: CheckRule\nname: checkout\nexpression: [1]\n"
+		return "apiVersion: dash0.com/v1alpha1\nkind: CheckRule\nid: " + characterizationID + "\nname: checkout\nexpression: up == 0\nlabels:\n  dash0.com/origin: o\n"
 	case "prometheusrule":
 		return "apiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: checkout\nspec:\n  groups:\n    - name: g\n      rules: []\n"
 	case "spamfilter":
@@ -126,9 +132,10 @@ func invalidKindDocument(t *testing.T, kind string) string {
 	case "sampling":
 		return "kind: Dash0Sampling\nmetadata:\n  name: checkout\n  labels:\n    dash0.com/origin: o\nspec:\n  conditions:\n    kind: error\n    spec: {}\n"
 	}
-	// Every other kind has no check of its own, so a spec that does not decode
-	// is the error it reports.
-	return strings.Replace(kindDocument(t, kind), "spec:", "spec: [1]\nignored:", 1)
+	// Every other kind has no check of its own, so two documents without an
+	// identifier that infer the same origin are the error it reports.
+	document := kindDocumentWith(t, kind, updateWithNeither)
+	return document + "---\n" + document
 }
 
 // fakeAPI stores what apply writes and serves it back, so a second apply of a
@@ -1775,25 +1782,39 @@ func TestApplyValidation_KindCharacterization(t *testing.T) {
 		"ephemeraldashboard": "validation failed with 1 error:\n" +
 			"  document 1: an EphemeralDashboard requires spec.ttl, a duration such as 1d or 12h",
 		"checkrule": "validation failed with 1 error:\n" +
-			"  failed to detect document kind: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .expression of type string",
+			"  document 1: \"checkout\": the check rule sets id \"11111111-1111-4111-8111-111111111111\" and dash0.com/origin \"o\", which differ, so only the first apply would succeed; remove dash0.com/origin or the id",
 		"syntheticcheck": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.SyntheticCheckSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"slo": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.SloSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_2b7c28a0ab687522b9ed77c33344bc6f\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"view": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.ViewSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"prometheusrule": "validation failed with 1 error:\n" +
 			"  document 1: PrometheusRule contains no alerting or recording rules",
 		"persesdashboard": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type map[string]interface {}",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"spamfilter": "validation failed with 1 error:\n" +
 			"  document 1: unsupported spam filter apiVersion \"v9\" (supported: \"v1alpha1\", \"v1alpha2\")",
 		"notificationchannel": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.NotificationChannelSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_3ff09d342d572e09165753286efcd67f\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"team": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.TeamSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_bcd2e925dfd133e960739b9c63643445\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"timeseriesaggregation": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.TimeSeriesAggregationSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_41239827ed36ba40e01de4cc9d4e8315\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"dataset": "validation failed with 1 error:\n" +
 			"  document 1: dataset definition requires a slug in spec.slug or metadata.labels[\"dash0.com/id\"]",
 		"skill": "validation failed with 1 error:\n" +
@@ -1803,7 +1824,9 @@ func TestApplyValidation_KindCharacterization(t *testing.T) {
 		"generativeaievaluation": "validation failed with 1 error:\n" +
 			"  document 1: eval definition requires spec.judge.model",
 		"signaltometrics": "validation failed with 1 error:\n" +
-			"  failed to decode document: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal array into Go struct field .spec of type dash0.SignalToMetricsSpec",
+			"  2 documents have no dash0.com/origin and the same kind, metadata.name, and dataset, so any of them created by inferred origin \"dash0-cli_6a41e519ef6e238e992ee15aef91eeb4\" would replace the others; set dash0.com/origin on each:\n" +
+			"    document 1\n" +
+			"    document 2",
 		"sampling": "validation failed with 1 error:\n" +
 			"  document 1: sampling rule definition requires spec.enabled\n" +
 			"Hint: set spec.enabled to true or false; without it the rule would be created disabled",
