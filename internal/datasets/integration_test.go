@@ -4,6 +4,7 @@ package datasets
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1237,8 +1238,9 @@ func TestUpdateDataset_MinimalFileSendsStoredKindAndName(t *testing.T) {
 	assert.Equal(t, "Production", body.Metadata.Name)
 }
 
-func TestUpdateDataset_DryRunPermissionLevelMatchingStoredBundleIsNoChange(t *testing.T) {
-	testutil.SetupTestEnv(t)
+// The server stores a level as its full bundle, before and after the PUT, so
+// both the preview and the real update must align it to report no change.
+func TestUpdateDataset_PermissionLevelMatchingStoredBundleIsNoChange(t *testing.T) {
 	stored := map[string]any{
 		"apiVersion": "dash0.com/v1alpha1", "kind": "Dash0Dataset",
 		"metadata": map[string]any{"name": "Production", "labels": map[string]any{"dash0.com/id": "production"}},
@@ -1247,12 +1249,31 @@ func TestUpdateDataset_DryRunPermissionLevelMatchingStoredBundleIsNoChange(t *te
 			"dataset:createRecordingRuleGroup", "dataset:createSLO", "dataset:managePlatformVariablesAndSecrets",
 		}}}},
 	}
-	server := testutil.NewMockServer(t, testutil.FixturesDir())
-	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
-	yamlFile := writeYAML(t, "apiVersion: dash0.com/v1alpha1\nspec:\n  permissions:\n    - teamId: team_a\n      actions: [dataset:read, dataset:write]\n")
+	for _, dryRun := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dry-run=%t", dryRun), func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+			server.OnPattern(http.MethodPut, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+			yamlFile := writeYAML(t, "apiVersion: dash0.com/v1alpha1\nspec:\n  permissions:\n    - teamId: team_a\n      actions: [dataset:read, dataset:write]\n")
+			args := []string{"-X", "datasets", "update", "production", "-f", yamlFile}
+			if dryRun {
+				args = append(args, "--dry-run")
+			}
 
-	output, _, err := runCmd(t, server.URL, "-X", "datasets", "update", "production", "-f", yamlFile, "--dry-run")
+			output, _, err := runCmd(t, server.URL, args...)
 
-	require.NoError(t, err)
-	assert.Contains(t, output, `Dataset "Production": no changes`)
+			require.NoError(t, err)
+			assert.Contains(t, output, `Dataset "Production": no changes`)
+			puts := requestsFor(server, http.MethodPut, "/api/datasets/production")
+			if dryRun {
+				assert.Empty(t, puts)
+				return
+			}
+			require.Len(t, puts, 1)
+			body := decodeDataset(t, puts[0])
+			require.NotNil(t, body.Spec.Permissions)
+			assert.Equal(t, []dash0api.DatasetAction{"dataset:read", "dataset:write"}, (*body.Spec.Permissions)[0].Actions, "the PUT sends the level, not the bundle")
+		})
+	}
 }
