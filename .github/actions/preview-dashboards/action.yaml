@@ -140,8 +140,14 @@ runs:
         set -euo pipefail
         export PATH="$HOME/.dash0/bin:$PATH"
 
-        AUTH_TOKEN=$(dash0 config show -o json | jq -r '.authToken.value // empty')
+        CONFIG=$(dash0 config show -o json)
+        AUTH_TOKEN=$(echo "$CONFIG" | jq -r '.authToken.value // empty')
+        API_URL=$(echo "$CONFIG" | jq -r '.apiUrl.value // empty')
         if [ -n "$AUTH_TOKEN" ]; then
+          if [ -z "$API_URL" ]; then
+            echo "::error::No Dash0 API URL is available. Pass api-url, or run the setup action first."
+            exit 1
+          fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -178,10 +184,29 @@ runs:
           ARGS+=(--prefix "$PREFIX")
         fi
 
-        PREVIEWS=$(dash0 --experimental dashboards preview "${ARGS[@]}" | jq -c .)
+        # A pull request that removes the last dashboard under the path still has to update its comment,
+        # but the CLI fails when it finds no dashboard to preview.
+        ERRORS=$(mktemp)
+        if [ ! -e "$INPUT_PATH" ]; then
+          echo "::warning::$INPUT_PATH does not exist, so there are no dashboards to preview."
+          PREVIEWS='[]'
+        elif OUTPUT=$(dash0 --experimental dashboards preview "${ARGS[@]}" 2> "$ERRORS"); then
+          cat "$ERRORS" >&2
+          PREVIEWS=$(echo "$OUTPUT" | jq -c .)
+        elif grep -qE 'no Dashboard or PersesDashboard found|no \.yaml or \.yml files found' "$ERRORS"; then
+          echo "::warning::$INPUT_PATH contains no Dashboard or PersesDashboard to preview."
+          PREVIEWS='[]'
+        else
+          cat "$ERRORS" >&2
+          exit 1
+        fi
+
+        DATASET=$(dash0 config show -o json | jq -r '.dataset.value // empty')
         {
           echo "previews=$PREVIEWS"
           echo "preview-count=$(echo "$PREVIEWS" | jq 'length')"
+          echo "prefix=$PREFIX"
+          echo "dataset=$DATASET"
         } >> "$GITHUB_OUTPUT"
 
     # -- Comment on the pull request --
@@ -196,14 +221,18 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_TTL: ${{ inputs.ttl }}
         PREVIEWS: ${{ steps.preview.outputs.previews }}
+        PREFIX: ${{ steps.preview.outputs.prefix }}
+        DATASET: ${{ steps.preview.outputs.dataset }}
       run: |
         set -euo pipefail
 
-        # The path is part of the marker, so two runs of this action in one workflow keep one comment each.
-        MARKER="<!-- dash0-preview-dashboards path=$INPUT_PATH -->"
+        # Runs of this action with another path, dataset, or prefix keep one comment each.
+        MARKER="<!-- dash0-preview-dashboards path=$INPUT_PATH dataset=$DATASET prefix=$PREFIX -->"
 
+        # Only github-actions[bot] comments can be edited with github.token.
         COMMENT_ID=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
-          | jq -rs --arg marker "$MARKER" '[.[][] | select(.body | startswith($marker))] | first | .id // empty')
+          | jq -rs --arg marker "$MARKER" \
+            '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))] | first | .id // empty')
 
         if [ "$(echo "$PREVIEWS" | jq 'length')" = "0" ]; then
           if [ -z "$COMMENT_ID" ]; then
@@ -213,13 +242,14 @@ runs:
           TABLE="No dashboards to preview in \`$INPUT_PATH\`."
         else
           TABLE=$(echo "$PREVIEWS" | jq -r '
-            def cell: gsub("\\|"; "\\|") | gsub("\n"; " ");
+            # The names come from the pull request, so they render as code and cannot add links, images, or mentions.
+            def cell: gsub("[`<\n]"; " ") | gsub("\\|"; "\\|") | "`\(.)`";
             "| Dashboard | Status | Preview | Current |",
             "|-----------|--------|---------|---------|",
             (.[] | "| \(.name | cell) | \(if .current then "UPDATED" else "NEW" end) | [Open](\(.url)) | \(if .current then "[Open](\(.current))" else "-" end) |")')
         fi
 
-        BODY=$(printf '%s\n### Dash0 dashboard previews\n\n%s\n\nEach preview expires %s after the latest push to this pull request.\n' \
+        BODY=$(printf '%s\n### Dash0 dashboard previews\n\n%s\n\nEach preview expires %s after the latest run of this check.\n' \
           "$MARKER" "$TABLE" "$INPUT_TTL")
 
         if [ -n "$COMMENT_ID" ]; then

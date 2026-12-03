@@ -60,6 +60,7 @@ jobs:
 
       - name: Create a wrapper to capture preview arguments
         run: |
+          mkdir -p dashboards
           mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
           cat > ~/.dash0/bin/dash0 <<'EOF'
           #!/bin/bash
@@ -110,6 +111,7 @@ jobs:
 
       - name: Create wrappers for dash0 and gh
         run: |
+          mkdir -p dashboards
           mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
           cat > ~/.dash0/bin/dash0 <<'EOF'
           #!/bin/bash
@@ -145,9 +147,9 @@ jobs:
           grep -q -- "--prefix pr-$PR_NUMBER\$" /tmp/dash0-captured-preview-args.txt
           grep -qx 'POST' /tmp/gh-captured-args.txt
           if grep -qx 'PATCH' /tmp/gh-captured-args.txt; then echo 'Error: unexpected PATCH'; exit 1; fi
-          grep -q '<!-- dash0-preview-dashboards path=dashboards/ -->' /tmp/gh-captured-args.txt
-          grep -qF '| Orders | NEW | [Open](https://app.example.com/a) | - |' /tmp/gh-captured-args.txt
-          grep -qF '| Checkout | UPDATED | [Open](https://app.example.com/b) | [Open](https://app.example.com/c) |' /tmp/gh-captured-args.txt
+          grep -qF "<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-$PR_NUMBER -->" /tmp/gh-captured-args.txt
+          grep -qF "| \`Orders\` | NEW | [Open](https://app.example.com/a) | - |" /tmp/gh-captured-args.txt
+          grep -qF "| \`Checkout\` | UPDATED | [Open](https://app.example.com/b) | [Open](https://app.example.com/c) |" /tmp/gh-captured-args.txt
 
   test-comment-updates-existing-comment:
     name: 'Updates the existing comment instead of posting a new one'
@@ -167,7 +169,10 @@ jobs:
           auth-token: auth_test1234567
 
       - name: Create wrappers for dash0 and gh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          mkdir -p dashboards
           mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
           cat > ~/.dash0/bin/dash0 <<'EOF'
           #!/bin/bash
@@ -178,13 +183,14 @@ jobs:
           exec ~/.dash0/bin/dash0-real "$@"
           EOF
           chmod +x ~/.dash0/bin/dash0
-          cat > ~/.dash0/bin/gh <<'EOF'
+          # Comment 41 has the marker but another author, so the action must not try to edit it.
+          cat > ~/.dash0/bin/gh <<EOF
           #!/bin/bash
-          printf '%s\n' "$@" >> /tmp/gh-captured-args.txt
+          printf '%s\n' "\$@" >> /tmp/gh-captured-args.txt
           echo '---' >> /tmp/gh-captured-args.txt
-          if [[ "$*" != *"--method"* ]]; then
-            echo '[{"id":7,"body":"an unrelated comment"}]'
-            echo '[{"id":42,"body":"<!-- dash0-preview-dashboards path=dashboards/ -->\nold"}]'
+          if [[ "\$*" != *"--method"* ]]; then
+            echo '[{"id":7,"user":{"login":"someone"},"body":"an unrelated comment"}]'
+            echo '[{"id":41,"user":{"login":"someone"},"body":"<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-$PR_NUMBER -->"},{"id":42,"user":{"login":"github-actions[bot]"},"body":"<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-$PR_NUMBER -->\\nold"}]'
           fi
           EOF
           chmod +x ~/.dash0/bin/gh
@@ -199,7 +205,64 @@ jobs:
           cat /tmp/gh-captured-args.txt
           grep -qx 'PATCH' /tmp/gh-captured-args.txt
           grep -q 'issues/comments/42$' /tmp/gh-captured-args.txt
+          if grep -q 'issues/comments/41$' /tmp/gh-captured-args.txt; then echo 'Error: edited a comment by another author'; exit 1; fi
           if grep -qx 'POST' /tmp/gh-captured-args.txt; then echo 'Error: unexpected POST'; exit 1; fi
+
+  test-comment-no-dashboards:
+    name: 'Updates the comment when the path has no dashboards left'
+    if: ${{ !inputs.live-only && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Setup Dash0 CLI
+        uses: ./.github/actions/setup
+        with:
+          cache: 'false'
+          api-url: https://api.example.com
+          auth-token: auth_test1234567
+
+      - name: Create wrappers for dash0 and gh
+        run: |
+          mkdir -p dashboards
+          mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
+          # The CLI fails, as it does for a path with no Dashboard or PersesDashboard.
+          cat > ~/.dash0/bin/dash0 <<'EOF'
+          #!/bin/bash
+          if [[ "$*" == *"dashboards preview"* ]]; then
+            echo 'Error: no Dashboard or PersesDashboard found in dashboards/' >&2
+            exit 1
+          fi
+          exec ~/.dash0/bin/dash0-real "$@"
+          EOF
+          chmod +x ~/.dash0/bin/dash0
+          cat > ~/.dash0/bin/gh <<'EOF'
+          #!/bin/bash
+          printf '%s\n' "$@" >> /tmp/gh-captured-args.txt
+          echo '---' >> /tmp/gh-captured-args.txt
+          if [[ "$*" != *"--method"* ]]; then
+            echo '[{"id":42,"user":{"login":"github-actions[bot]"},"body":"<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-test -->\nold"}]'
+          fi
+          EOF
+          chmod +x ~/.dash0/bin/gh
+
+      - name: Preview dashboards
+        id: preview
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+          prefix: pr-test
+
+      - name: Verify the comment says there are no dashboards
+        run: |
+          cat /tmp/gh-captured-args.txt
+          [ "${{ steps.preview.outputs.preview-count }}" = "0" ] || { echo "Error: expected 0 previews"; exit 1; }
+          grep -qx 'PATCH' /tmp/gh-captured-args.txt
+          grep -q 'issues/comments/42$' /tmp/gh-captured-args.txt
+          grep -qF "No dashboards to preview in \`dashboards/\`." /tmp/gh-captured-args.txt
 
   test-missing-credentials-fails:
     name: 'Fails without an auth token outside a fork pull request'

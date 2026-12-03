@@ -2,7 +2,7 @@
 
 Preview the [Dash0](https://www.dash0.com) dashboards of a pull request before you merge it.
 For each `Dashboard` and `PersesDashboard` in a file or directory, this action creates or updates an ephemeral dashboard in Dash0, and comments the preview links on the pull request.
-Dash0 deletes each preview once its `ttl` has passed since the latest push.
+Dash0 deletes each preview once its `ttl` has passed since the latest run of the action.
 
 This action wraps the experimental [`dash0 dashboards preview`](https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#dashboards-preview) command.
 It is standalone: it installs the Dash0 CLI automatically if it is not already on `PATH`.
@@ -20,6 +20,8 @@ permissions:
   contents: read
   pull-requests: write
 
+concurrency: preview-dashboards-${{ github.event.pull_request.number }}
+
 jobs:
   preview:
     runs-on: ubuntu-latest
@@ -36,6 +38,7 @@ jobs:
 
 You can use any git ref: `@main`, `@v1.25.0`, or `@<commit-sha>`.
 The `pull-requests: write` permission lets the action comment on the pull request.
+The `concurrency` group keeps two quick pushes from posting two comments.
 
 ## The pull request comment
 
@@ -43,11 +46,14 @@ The action posts one comment with a table of the previews:
 
 | Dashboard | Status | Preview | Current |
 |-----------|--------|---------|---------|
-| Orders | NEW | [Open](https://app.dash0.com) | - |
-| Checkout | UPDATED | [Open](https://app.dash0.com) | [Open](https://app.dash0.com) |
+| `Orders` | NEW | [Open](https://app.dash0.com) | - |
+| `Checkout` | UPDATED | [Open](https://app.dash0.com) | [Open](https://app.dash0.com) |
 
 `NEW` means the dashboard does not exist in Dash0 yet, and `UPDATED` means it does, so the `Current` column links to it.
-On every later push, the action updates the same comment instead of posting a new one.
+If the CLI cannot list the dashboards in Dash0, it prints a warning, and every row shows `NEW`.
+On every later run, the action updates the same comment instead of posting a new one.
+Runs with a different `path`, `dataset`, or `prefix` keep one comment each.
+When the pull request removes the last dashboard under `path`, the comment says there are no dashboards to preview.
 The comment shows no diff, because the pull request already shows the change to the dashboard files.
 
 ## Pull requests from forks
@@ -55,6 +61,12 @@ The comment shows no diff, because the pull request already shows the change to 
 GitHub does not pass secrets to a workflow that runs on a pull request from a fork.
 Without an auth token, the action skips the previews with a warning instead of failing the job.
 On any other event, a missing auth token fails the job.
+
+> [!WARNING]
+> The action skips fork pull requests on purpose.
+> Do not switch to `pull_request_target` to get previews for them.
+> That event passes your secrets to the job, so it writes the fork's YAML to your Dash0 organization with your token, and any step that runs code from the fork can read the token.
+> If you need it anyway, require approval in a [deployment environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) and review the pull request before you approve each run.
 
 ## Inputs
 
