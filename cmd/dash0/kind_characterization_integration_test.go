@@ -25,7 +25,8 @@ import (
 // kindDocument returns a valid document of the kind, carrying the identifier
 // the kind upserts by. It reuses the documents of
 // TestUpdateKey_Characterization where a command shares the kind.
-func kindDocument(kind string) string {
+func kindDocument(t *testing.T, kind string) string {
+	t.Helper()
 	identifiers := updateWithID
 	if kindUpsertsByOrigin[kind] {
 		identifiers = updateWithOrigin
@@ -35,6 +36,9 @@ func kindDocument(kind string) string {
 		return "kind: EphemeralDashboard\nmetadata:\n  name: checkout\n" + identifiers.labelBlock(false) + "spec:\n  ttl: 1d\n  display:\n    name: checkout\n"
 	case "persesdashboard":
 		return "apiVersion: perses.dev/v1alpha1\nkind: PersesDashboard\nmetadata:\n  name: checkout\n" + identifiers.labelBlock(true) + "spec:\n  display:\n    name: checkout\n  duration: 5m\n  panels: {}\n"
+	case "telemetrytransformationrule":
+		return "kind: Dash0TelemetryTransformationRule\nmetadata:\n  name: checkout\n" + identifiers.labelBlock(true) +
+			"spec:\n  enabled: true\n  display:\n    name: checkout\n  signal: logs\n  context: log\n  priority: 100\n  transformations:\n    - name: t\n      statements:\n        - set(attributes[\"a\"], \"b\")\n"
 	case "prometheusrule":
 		return "apiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: checkout\n" + identifiers.labelBlock(true) +
 			"spec:\n  groups:\n    - name: g\n      rules:\n        - alert: a\n          expr: up == 0\n        - record: r\n          expr: up\n"
@@ -45,7 +49,8 @@ func kindDocument(kind string) string {
 			return strings.ReplaceAll(command.document(identifiers), "name: n\n", "name: checkout\n")
 		}
 	}
-	panic("no characterization document for kind " + kind)
+	t.Fatalf("no characterization document for kind %q; add one to kindDocument", kind)
+	return ""
 }
 
 var updateCommandByKind = map[string]string{
@@ -69,7 +74,7 @@ var updateCommandByKind = map[string]string{
 var kindUpsertsByOrigin = map[string]bool{
 	"dashboard": true, "ephemeraldashboard": true, "slo": true, "spamfilter": true, "notificationchannel": true,
 	"team": true, "timeseriesaggregation": true, "skill": true, "generativeaievaluation": true,
-	"signaltometrics": true, "sampling": true,
+	"signaltometrics": true, "sampling": true, "telemetrytransformationrule": true,
 }
 
 // changedKindDocument is kindDocument with a different name, or for a scrape
@@ -77,22 +82,24 @@ var kindUpsertsByOrigin = map[string]bool{
 // kindDocument is an update. The kinds routed by id keep their name and change
 // another field, because a new name gives a new inferred origin, and the
 // second apply would then create instead of update.
-func changedKindDocument(kind string) string {
+func changedKindDocument(t *testing.T, kind string) string {
+	t.Helper()
 	switch kind {
 	case "syntheticcheck", "view":
-		return strings.Replace(kindDocument(kind), "  labels:\n", "  annotations:\n    dash0.com/folder-path: /changed\n  labels:\n", 1)
+		return strings.Replace(kindDocument(t, kind), "  labels:\n", "  annotations:\n    dash0.com/folder-path: /changed\n  labels:\n", 1)
 	case "persesdashboard":
-		return strings.Replace(kindDocument(kind), "    name: checkout\n", "    name: changed\n", 1)
+		return strings.Replace(kindDocument(t, kind), "    name: checkout\n", "    name: changed\n", 1)
 	case "prometheusrule":
-		return strings.Replace(kindDocument(kind), "expr: up\n", "expr: up + 1\n", 1)
+		return strings.Replace(kindDocument(t, kind), "expr: up\n", "expr: up + 1\n", 1)
 	}
-	document := strings.ReplaceAll(kindDocument(kind), "name: checkout\n", "name: changed\n")
+	document := strings.ReplaceAll(kindDocument(t, kind), "name: checkout\n", "name: changed\n")
 	return strings.Replace(document, "namespaces: []\n", "namespaces:\n    - namespace: AWS/Lambda\n      metrics: [Errors]\n", 1)
 }
 
 // invalidKindDocument returns a document of the kind that apply rejects
 // before any API call.
-func invalidKindDocument(kind string) string {
+func invalidKindDocument(t *testing.T, kind string) string {
+	t.Helper()
 	switch kind {
 	case "dashboard":
 		return "apiVersion: dash0.com/v1alpha1\nkind: Dashboard\nmetadata:\n  name: checkout\n  labels:\n    dash0.com/origin: o\n  dash0Extensions:\n    id: i\nspec:\n  display:\n    name: checkout\n"
@@ -112,12 +119,14 @@ func invalidKindDocument(kind string) string {
 		return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n  labels:\n    dash0.com/id: " + characterizationID + "\nspec: {}\n"
 	case "generativeaievaluation":
 		return "kind: Dash0GenerativeAiEvaluation\nmetadata:\n  name: checkout\n  labels:\n    dash0.com/origin: o\nspec:\n  enabled: true\n"
+	case "telemetrytransformationrule":
+		return strings.Replace(kindDocument(t, kind), "priority: 100", "priority: 7", 1)
 	case "sampling":
 		return "kind: Dash0Sampling\nmetadata:\n  name: checkout\n  labels:\n    dash0.com/origin: o\nspec:\n  conditions:\n    kind: error\n    spec: {}\n"
 	}
 	// Every other kind has no check of its own, so a spec that does not decode
 	// is the error it reports.
-	return strings.Replace(kindDocument(kind), "spec:", "spec: [1]\nignored:", 1)
+	return strings.Replace(kindDocument(t, kind), "spec:", "spec: [1]\nignored:", 1)
 }
 
 // fakeAPI stores what apply writes and serves it back, so a second apply of a
@@ -1106,6 +1115,59 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 				},
 			},
 		},
+		"telemetrytransformationrule": {
+			dryRun: cliRun{
+				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+					"  id.yaml\n" +
+					"    * Delete Telemetry transformation rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  origin.yaml\n" +
+					"    * Delete Telemetry transformation rule \"checkout\" (o)\n",
+			},
+			dryRunJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"id.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Telemetry transformation rule\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"origin.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Telemetry transformation rule\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+			},
+			diff: cliRun{
+				stdout: "id.yaml\n" +
+					"  Delete Telemetry transformation rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"origin.yaml\n" +
+					"  Delete Telemetry transformation rule \"checkout\" (o)\n",
+				err: "2 differences pending",
+			},
+			apply: cliRun{
+				stdout: "Telemetry transformation rule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Telemetry transformation rule \"checkout\" (o) deleted\n",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"DELETE /api/telemetry-transformation-rules/dash0-cli_8a9a93a032a26d7627103a123c5aae17?dataset=ds",
+					"DELETE /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+		},
 	}
 
 	for _, kind := range asset.ValidKinds {
@@ -1166,12 +1228,14 @@ func TestApplyValidation_KindCharacterization(t *testing.T) {
 		"sampling": "validation failed with 1 error:\n" +
 			"  document 1: sampling rule definition requires spec.enabled\n" +
 			"Hint: set spec.enabled to true or false; without it the rule would be created disabled",
+		"telemetrytransformationrule": "validation failed with 1 error:\n" +
+			"  spec.priority must be 0, 100, 200, 300, or 400",
 	}
 
 	for _, kind := range asset.ValidKinds {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
-			file := writeAssetFile(t, dir, invalidKindDocument(kind))
+			file := writeAssetFile(t, dir, invalidKindDocument(t, kind))
 			server := newFakeAPI(t)
 			run := runCLI(t, server, map[string]string{"$DIR": dir}, false, "apply", "-f", file)
 			assert.Empty(t, run.requests)
@@ -1578,9 +1642,9 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					" metadata:\n" +
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
-					"   name: checkout\n" +
-					" spec:\n" +
-					"   enabled: false\n",
+					"   labels:\n" +
+					"     dash0.com/origin: dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\n" +
+					"   name: checkout\n",
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
@@ -1614,9 +1678,9 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					" metadata:\n" +
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
-					"   name: checkout\n" +
-					" spec:\n" +
-					"   enabled: false\n",
+					"   labels:\n" +
+					"     dash0.com/origin: dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\n" +
+					"   name: checkout\n",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
@@ -1780,10 +1844,12 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 			diffUpdate: cliRun{
 				stdout: "--- View (before)\n" +
 					"+++ View (after)\n" +
-					"@@ -1,2 +1,4 @@\n" +
+					"@@ -1,4 +1,6 @@\n" +
 					" metadata:\n" +
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
+					"   labels:\n" +
+					"     dash0.com/origin: dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\n" +
 					"   name: checkout\n",
 				err: "1 difference pending",
 				requests: []string{
@@ -1814,10 +1880,12 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 			applyUpdate: cliRun{
 				stdout: "--- View (before)\n" +
 					"+++ View (after)\n" +
-					"@@ -1,2 +1,4 @@\n" +
+					"@@ -1,4 +1,6 @@\n" +
 					" metadata:\n" +
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
+					"   labels:\n" +
+					"     dash0.com/origin: dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\n" +
 					"   name: checkout\n",
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
@@ -1898,7 +1966,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Check rule \"g - a\": no changes\n" +
 					"--- Recording rule (before)\n" +
 					"+++ Recording rule (after)\n" +
-					"@@ -4,5 +4,5 @@\n" +
+					"@@ -6,5 +6,5 @@\n" +
 					"   groups:\n" +
 					"   - name: g\n" +
 					"     rules:\n" +
@@ -1937,7 +2005,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				stdout: "Check rule \"g - a\": no changes\n" +
 					"--- Recording rule (before)\n" +
 					"+++ Recording rule (after)\n" +
-					"@@ -4,5 +4,5 @@\n" +
+					"@@ -6,5 +6,5 @@\n" +
 					"   groups:\n" +
 					"   - name: g\n" +
 					"     rules:\n" +
@@ -3140,6 +3208,119 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				},
 			},
 		},
+		"telemetrytransformationrule": {
+			dryRun: cliRun{
+				stdout: "Dry run: 1 document validated\n" +
+					"  * Apply Telemetry transformation rule \"checkout\" (o)\n",
+			},
+			dryRunJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"apply\",\n" +
+					"        \"kind\": \"Telemetry transformation rule\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+			},
+			diffCreate: cliRun{
+				stdout: "Create Telemetry transformation rule \"checkout\" (o)\n",
+				err:    "1 difference pending",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+			diffCreateJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"create\",\n" +
+					"        \"kind\": \"Telemetry transformation rule\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+			applyCreate: cliRun{
+				stdout: "Telemetry transformation rule \"checkout\" created\n",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/o?dataset=ds",
+					"PUT /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+			diffUpdate: cliRun{
+				stdout: "--- Telemetry transformation rule (before)\n" +
+					"+++ Telemetry transformation rule (after)\n" +
+					"@@ -1,9 +1,9 @@\n" +
+					" metadata:\n" +
+					"-  name: checkout\n" +
+					"+  name: changed\n" +
+					" spec:\n" +
+					"   context: log\n" +
+					"   display:\n" +
+					"-    name: checkout\n" +
+					"+    name: changed\n" +
+					"   enabled: true\n" +
+					"   priority: 100\n" +
+					"   signal: logs\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+			diffUpdateJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"update\",\n" +
+					"        \"kind\": \"Telemetry transformation rule\",\n" +
+					"        \"name\": \"changed\",\n" +
+					"        \"originOrId\": \"o\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+			applyUpdate: cliRun{
+				stdout: "--- Telemetry transformation rule (before)\n" +
+					"+++ Telemetry transformation rule (after)\n" +
+					"@@ -1,9 +1,9 @@\n" +
+					" metadata:\n" +
+					"-  name: checkout\n" +
+					"+  name: changed\n" +
+					" spec:\n" +
+					"   context: log\n" +
+					"   display:\n" +
+					"-    name: checkout\n" +
+					"+    name: changed\n" +
+					"   enabled: true\n" +
+					"   priority: 100\n" +
+					"   signal: logs\n",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/o?dataset=ds",
+					"PUT /api/telemetry-transformation-rules/o?dataset=ds",
+				},
+			},
+		},
 	}
 
 	for _, kind := range asset.ValidKinds {
@@ -3147,14 +3328,14 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 			dir := t.TempDir()
 			placeholders := map[string]string{"$DIR": dir}
 			server := newFakeAPI(t)
-			file := writeAssetFile(t, dir, kindDocument(kind))
+			file := writeAssetFile(t, dir, kindDocument(t, kind))
 			var got outputCharacterization
 			got.dryRun = runCLI(t, server, placeholders, false, "apply", "-f", file, "--dry-run")
 			got.dryRunJSON = runCLI(t, server, placeholders, true, "apply", "-f", file, "--dry-run")
 			got.diffCreate = runCLI(t, server, placeholders, false, "diff", "-f", file)
 			got.diffCreateJSON = runCLI(t, server, placeholders, true, "diff", "-f", file)
 			got.applyCreate = runCLI(t, server, placeholders, false, "apply", "-f", file)
-			writeAssetFile(t, dir, changedKindDocument(kind))
+			writeAssetFile(t, dir, changedKindDocument(t, kind))
 			got.diffUpdate = runCLI(t, server, placeholders, false, "diff", "-f", file)
 			got.diffUpdateJSON = runCLI(t, server, placeholders, true, "diff", "-f", file)
 			got.applyUpdate = runCLI(t, server, placeholders, false, "apply", "-f", file)

@@ -378,6 +378,44 @@ spec:
                 conditions:
                   kind: error
                   spec: {}
+          - op: add
+            name: telemetrytransformationrule/origin.yaml
+            content: |
+              kind: Dash0TelemetryTransformationRule
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/origin: o
+              spec:
+                enabled: true
+                display:
+                  name: checkout
+                signal: logs
+                context: log
+                priority: 100
+                transformations:
+                  - name: t
+                    statements:
+                      - set(attributes["a"], "b")
+          - op: add
+            name: telemetrytransformationrule/id.yaml
+            content: |
+              kind: Dash0TelemetryTransformationRule
+              metadata:
+                name: checkout
+                labels:
+                  dash0.com/id: 11111111-1111-4111-8111-111111111111
+              spec:
+                enabled: true
+                display:
+                  name: checkout
+                signal: logs
+                context: log
+                priority: 100
+                transformations:
+                  - name: t
+                    statements:
+                      - set(attributes["a"], "b")
       - message: "remove every document"
         changes:
           - op: delete
@@ -436,3 +474,7 @@ spec:
             name: sampling/origin.yaml
           - op: delete
             name: sampling/id.yaml
+          - op: delete
+            name: telemetrytransformationrule/origin.yaml
+          - op: delete
+            name: telemetrytransformationrule/id.yaml
