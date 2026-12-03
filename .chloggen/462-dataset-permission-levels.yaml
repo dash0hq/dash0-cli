@@ -4,7 +4,7 @@ component: datasets
 
 note: Dataset documents can grant the View, Edit, and Maintain permission levels of the Dash0 UI, and reapplying them reports no changes.
 
-issues: [462]
+issues: [465]
 
 subtext: |
   Set a grant's `actions` to `[dataset:read]`, `[dataset:read, dataset:write]`, or `[dataset:read, dataset:write, dataset:delete]`.
