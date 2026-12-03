@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -79,9 +81,9 @@ var kindUpsertsByOrigin = map[string]bool{
 
 // changedKindDocument is kindDocument with a different name, or for a scrape
 // config, which has none, different namespaces, so applying it over
-// kindDocument is an update. The kinds routed by id keep their name and change
-// another field, because a new name gives a new inferred origin, and the
-// second apply would then create instead of update.
+// kindDocument is an update. A view and a synthetic check change an
+// annotation instead, and a PrometheusRule an expression, so their diff shows
+// a field other than the name.
 func changedKindDocument(t *testing.T, kind string) string {
 	t.Helper()
 	switch kind {
@@ -140,14 +142,28 @@ type fakeAPI struct {
 // every integration has a config, so the API never answers 404 for it.
 const awsIntegrationPath = "/api/aws-metric-scrape-configs/" + characterizationID
 
-func newFakeAPI(t *testing.T) *testutil.MockServer {
+func newFakeAPI(t *testing.T) (*testutil.MockServer, *fakeAPI) {
 	t.Helper()
 	fake := &fakeAPI{stored: map[string][]byte{
 		awsIntegrationPath: []byte(`{"apiVersion":"dash0.com/v1alpha1","kind":"Dash0AwsMetricScrapeConfig","metadata":{"labels":{"dash0.com/id":"` + characterizationID + `"}},"spec":{"namespaces":[]}}`),
 	}}
 	server := testutil.NewMockServer(t, testutil.FixturesDir())
 	server.OnDefault(fake.serve)
-	return server
+	return server, fake
+}
+
+// serveAtID makes every asset that requests wrote at another key readable at
+// id too, as the API reads an asset by its id as well as by its origin.
+func (f *fakeAPI) serveAtID(requests []string, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, request := range requests {
+		method, target, _ := strings.Cut(request, " ")
+		urlPath, _, _ := strings.Cut(target, "?")
+		if method == http.MethodPut && path.Base(urlPath) != id {
+			f.stored[path.Dir(urlPath)+"/"+id] = withIDLabel(f.stored[urlPath], id)
+		}
+	}
 }
 
 func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
@@ -174,8 +190,32 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.stored[r.URL.Path] = body
 		_, _ = w.Write(body)
 	case http.MethodDelete:
+		delete(f.stored, r.URL.Path)
 		_, _ = w.Write([]byte(`{}`))
 	}
+}
+
+// withIDLabel adds the dash0.com/id label that the API returns on a read.
+func withIDLabel(body []byte, id string) []byte {
+	var asset map[string]any
+	if err := json.Unmarshal(body, &asset); err != nil {
+		return body
+	}
+	metadata, _ := asset["metadata"].(map[string]any)
+	if metadata == nil {
+		return body
+	}
+	labels, _ := metadata["labels"].(map[string]any)
+	if labels == nil {
+		labels = map[string]any{}
+		metadata["labels"] = labels
+	}
+	labels["dash0.com/id"] = id
+	labeled, err := json.Marshal(asset)
+	if err != nil {
+		return body
+	}
+	return labeled
 }
 
 // withCreatedAtAnnotation adds the annotation the API sets on a scrape config
@@ -261,6 +301,20 @@ func assertCharacterization[T any](t *testing.T, want map[string]T, got T) {
 	assert.Equal(t, expected, got)
 }
 
+// checkoutAt writes the files of dir as they were at ref to a new directory.
+func checkoutAt(t *testing.T, repoDir, ref, dir string) string {
+	t.Helper()
+	target := t.TempDir()
+	names, err := exec.Command("git", "-C", repoDir, "ls-tree", "--name-only", ref, dir+"/").Output()
+	require.NoError(t, err)
+	for _, name := range strings.Fields(string(names)) {
+		content, err := exec.Command("git", "-C", repoDir, "show", ref+":"+name).Output()
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(target, filepath.Base(name)), content, 0o600))
+	}
+	return target
+}
+
 // sinceCharacterization is what apply --since and diff --since do for the
 // documents of one kind that were removed since the ref.
 type sinceCharacterization struct {
@@ -281,9 +335,11 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 	want := map[string]sinceCharacterization{
 		"dashboard": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Dashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Dashboard \"inferred\" (dash0-cli_987b7915740880b8da42807caedee744)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Dashboard \"checkout\" (o)\n",
 			},
@@ -297,6 +353,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Dashboard\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Dashboard\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_987b7915740880b8da42807caedee744\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -318,24 +386,34 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Dashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Dashboard \"inferred\" (dash0-cli_987b7915740880b8da42807caedee744)\n" +
 					"origin.yaml\n" +
 					"  Delete Dashboard \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/dashboards/dash0-cli_987b7915740880b8da42807caedee744?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Dashboard \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Dashboard \"inferred\" (dash0-cli_987b7915740880b8da42807caedee744) deleted\n" +
 					"Dashboard \"checkout\" (o) deleted\n",
 				requests: []string{
 					"DELETE /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"GET /api/dashboards/dash0-cli_987b7915740880b8da42807caedee744?dataset=ds",
+					"DELETE /api/dashboards/dash0-cli_987b7915740880b8da42807caedee744?dataset=ds",
 					"DELETE /api/dashboards/o?dataset=ds",
 				},
 			},
 		},
 		"ephemeraldashboard": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Ephemeral dashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Ephemeral dashboard \"inferred\" (dash0-cli_cd12fe56845b3de5ed5614481fb751a5)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Ephemeral dashboard \"checkout\" (o)\n",
 			},
@@ -349,6 +427,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Ephemeral dashboard\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Ephemeral dashboard\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_cd12fe56845b3de5ed5614481fb751a5\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -370,24 +460,36 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Ephemeral dashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Ephemeral dashboard \"inferred\" (dash0-cli_cd12fe56845b3de5ed5614481fb751a5)\n" +
 					"origin.yaml\n" +
 					"  Delete Ephemeral dashboard \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/dashboards/dash0-cli_cd12fe56845b3de5ed5614481fb751a5?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Ephemeral dashboard \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Ephemeral dashboard \"inferred\" (dash0-cli_cd12fe56845b3de5ed5614481fb751a5) deleted\n" +
 					"Ephemeral dashboard \"checkout\" (o) deleted\n",
 				requests: []string{
 					"DELETE /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"GET /api/dashboards/dash0-cli_cd12fe56845b3de5ed5614481fb751a5?dataset=ds",
+					"DELETE /api/dashboards/dash0-cli_cd12fe56845b3de5ed5614481fb751a5?dataset=ds",
 					"DELETE /api/dashboards/o?dataset=ds",
 				},
 			},
 		},
 		"checkrule": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
-					"    * Delete Check rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
+					"    * Delete Check rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Check rule \"inferred\" (dash0-cli_60a93cdf1ae22236a1de08feae52021b)\n" +
+					"  origin.yaml\n" +
+					"    * Delete Check rule \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
@@ -402,26 +504,66 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Check rule\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_60a93cdf1ae22236a1de08feae52021b\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"origin.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Check rule\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
 					"  }\n" +
 					"]\n",
 			},
 			diff: cliRun{
 				stdout: "id.yaml\n" +
-					"  Delete Check rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
-				err: "1 difference pending",
+					"  Delete Check rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Check rule \"inferred\" (dash0-cli_60a93cdf1ae22236a1de08feae52021b)\n" +
+					"origin.yaml\n" +
+					"  Delete Check rule \"checkout\" (o)\n",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/alerting/check-rules/dash0-cli_60a93cdf1ae22236a1de08feae52021b?dataset=ds",
+				},
 			},
 			apply: cliRun{
-				stdout: "Check rule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				stdout: "Check rule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Check rule \"inferred\" (dash0-cli_60a93cdf1ae22236a1de08feae52021b) deleted\n" +
+					"Check rule \"checkout\" (o) deleted\n",
 				requests: []string{
 					"DELETE /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"GET /api/alerting/check-rules/dash0-cli_60a93cdf1ae22236a1de08feae52021b?dataset=ds",
+					"DELETE /api/alerting/check-rules/dash0-cli_60a93cdf1ae22236a1de08feae52021b?dataset=ds",
+					"DELETE /api/alerting/check-rules/o?dataset=ds",
 				},
 			},
 		},
 		"syntheticcheck": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
-					"    * Delete Synthetic check \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
+					"    * Delete Synthetic check \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Synthetic check \"inferred\" (dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b)\n" +
+					"  origin.yaml\n" +
+					"    * Delete Synthetic check \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
@@ -436,27 +578,65 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Synthetic check\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"origin.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Synthetic check\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
 					"  }\n" +
 					"]\n",
 			},
 			diff: cliRun{
 				stdout: "id.yaml\n" +
-					"  Delete Synthetic check \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
-				err: "1 difference pending",
+					"  Delete Synthetic check \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Synthetic check \"inferred\" (dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b)\n" +
+					"origin.yaml\n" +
+					"  Delete Synthetic check \"checkout\" (o)\n",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/synthetic-checks/dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b?dataset=ds",
+				},
 			},
 			apply: cliRun{
-				stdout: "Synthetic check \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				stdout: "Synthetic check \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Synthetic check \"inferred\" (dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b) deleted\n" +
+					"Synthetic check \"checkout\" (o) deleted\n",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
+					"GET /api/synthetic-checks/dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b?dataset=ds",
+					"DELETE /api/synthetic-checks/dash0-cli_b3587a6648db8ba12f6a9b1321bd5f5b?dataset=ds",
+					"DELETE /api/synthetic-checks/o?dataset=ds",
 				},
 			},
 		},
 		"slo": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete SLO \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete SLO \"inferred\" (dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6)\n" +
 					"  origin.yaml\n" +
 					"    * Delete SLO \"checkout\" (o)\n",
 			},
@@ -470,6 +650,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"SLO\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"SLO\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -491,26 +683,38 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete SLO \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete SLO \"inferred\" (dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6)\n" +
 					"origin.yaml\n" +
 					"  Delete SLO \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/slos/dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "SLO \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"SLO \"inferred\" (dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6) deleted\n" +
 					"SLO \"checkout\" (o) deleted\n",
 				stderr: "warning: SLO \"checkout\" (11111111-1111-4111-8111-111111111111) was identified by dash0.com/id alone; --since deletes it at that id, or at its inferred origin when the id is not found, but an SLO that an earlier dash0 version created by POST sits at a server-assigned id, and this delete misses it; set dash0.com/origin on SLOs you manage with --since\n",
 				requests: []string{
 					"GET /api/slos/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/slos/dash0-cli_2b7c28a0ab687522b9ed77c33344bc6f?dataset=ds",
+					"GET /api/slos/dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6?dataset=ds",
+					"DELETE /api/slos/dash0-cli_b50b15f1ba0c112dac75c97ca3febdf6?dataset=ds",
 					"DELETE /api/slos/o?dataset=ds",
 				},
 			},
 		},
 		"view": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
-					"    * Delete View \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
+					"    * Delete View \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete View \"inferred\" (dash0-cli_ab88accd0e693ba529398690529a95de)\n" +
+					"  origin.yaml\n" +
+					"    * Delete View \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
@@ -525,27 +729,71 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"View\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_ab88accd0e693ba529398690529a95de\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"origin.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"View\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
 					"  }\n" +
 					"]\n",
 			},
 			diff: cliRun{
 				stdout: "id.yaml\n" +
-					"  Delete View \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
-				err: "1 difference pending",
+					"  Delete View \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete View \"inferred\" (dash0-cli_ab88accd0e693ba529398690529a95de)\n" +
+					"origin.yaml\n" +
+					"  Delete View \"checkout\" (o)\n",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/views/dash0-cli_ab88accd0e693ba529398690529a95de?dataset=ds",
+				},
 			},
 			apply: cliRun{
-				stdout: "View \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				stdout: "View \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"View \"inferred\" (dash0-cli_ab88accd0e693ba529398690529a95de) deleted\n" +
+					"View \"checkout\" (o) deleted\n",
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
+					"GET /api/views/dash0-cli_ab88accd0e693ba529398690529a95de?dataset=ds",
+					"DELETE /api/views/dash0-cli_ab88accd0e693ba529398690529a95de?dataset=ds",
+					"DELETE /api/views/o?dataset=ds",
 				},
 			},
 		},
 		"prometheusrule": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 6 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
-					"    * Delete PrometheusRule \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
+					"    * Delete PrometheusRule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Check rule \"g - a\" (dash0-cli_8004f302cb27e270efd5dcd8d026f5e5)\n" +
+					"    * Delete Recording rule \"inferred\" (dash0-cli_850718d5833c93fc924c0ab2b34e7b4f)\n" +
+					"  multi-alert.yaml\n" +
+					"    * Delete Check rule \"g - a\" (m--g-a)\n" +
+					"    * Delete Check rule \"g - b\" (m--g-b)\n" +
+					"  origin.yaml\n" +
+					"    * Delete PrometheusRule \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
@@ -560,28 +808,109 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Check rule\",\n" +
+					"        \"name\": \"g - a\",\n" +
+					"        \"originOrId\": \"dash0-cli_8004f302cb27e270efd5dcd8d026f5e5\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      },\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Recording rule\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_850718d5833c93fc924c0ab2b34e7b4f\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"multi-alert.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Check rule\",\n" +
+					"        \"name\": \"g - a\",\n" +
+					"        \"originOrId\": \"m--g-a\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      },\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Check rule\",\n" +
+					"        \"name\": \"g - b\",\n" +
+					"        \"originOrId\": \"m--g-b\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"origin.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"PrometheusRule\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
 					"  }\n" +
 					"]\n",
 			},
 			diff: cliRun{
 				stdout: "id.yaml\n" +
-					"  Delete PrometheusRule \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
-				err: "1 difference pending",
+					"  Delete PrometheusRule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Check rule \"g - a\" (dash0-cli_8004f302cb27e270efd5dcd8d026f5e5)\n" +
+					"  Delete Recording rule \"inferred\" (dash0-cli_850718d5833c93fc924c0ab2b34e7b4f)\n" +
+					"multi-alert.yaml\n" +
+					"  Delete Check rule \"g - a\" (m--g-a)\n" +
+					"  Delete Check rule \"g - b\" (m--g-b)\n" +
+					"origin.yaml\n" +
+					"  Delete PrometheusRule \"checkout\" (o)\n",
+				err: "6 differences pending",
+				requests: []string{
+					"GET /api/alerting/check-rules/dash0-cli_8004f302cb27e270efd5dcd8d026f5e5?dataset=ds",
+					"GET /api/recording-rules/dash0-cli_850718d5833c93fc924c0ab2b34e7b4f?dataset=ds",
+				},
 			},
 			apply: cliRun{
-				stdout: "PrometheusRule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				stdout: "Check rule \"g - a\" (dash0-cli_8004f302cb27e270efd5dcd8d026f5e5) deleted\n" +
+					"PrometheusRule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"PrometheusRule \"multi\" (m) deleted\n" +
+					"PrometheusRule \"checkout\" (o) deleted\n" +
+					"Recording rule \"inferred\" (dash0-cli_850718d5833c93fc924c0ab2b34e7b4f) deleted\n",
 				requests: []string{
+					"GET /api/alerting/check-rules/dash0-cli_8004f302cb27e270efd5dcd8d026f5e5?dataset=ds",
+					"DELETE /api/alerting/check-rules/dash0-cli_8004f302cb27e270efd5dcd8d026f5e5?dataset=ds",
 					"DELETE /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
+					"DELETE /api/alerting/check-rules/m?dataset=ds",
+					"DELETE /api/alerting/check-rules/m--g-a?dataset=ds",
+					"DELETE /api/alerting/check-rules/m--g-b?dataset=ds",
+					"GET /api/recording-rules/m?dataset=ds",
+					"DELETE /api/recording-rules/dash0-cli_f76ff666f70453a266b30e203dc3d79a?dataset=ds",
+					"DELETE /api/alerting/check-rules/o?dataset=ds",
+					"DELETE /api/recording-rules/o?dataset=ds",
+					"GET /api/recording-rules/dash0-cli_850718d5833c93fc924c0ab2b34e7b4f?dataset=ds",
+					"DELETE /api/recording-rules/dash0-cli_850718d5833c93fc924c0ab2b34e7b4f?dataset=ds",
 				},
 			},
 		},
 		"persesdashboard": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
-					"    * Delete PersesDashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
+					"    * Delete PersesDashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete PersesDashboard \"inferred\" (dash0-cli_987b7915740880b8da42807caedee744)\n" +
+					"  origin.yaml\n" +
+					"    * Delete PersesDashboard \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
@@ -596,27 +925,65 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"PersesDashboard\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_987b7915740880b8da42807caedee744\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"origin.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"PersesDashboard\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"o\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
 					"  }\n" +
 					"]\n",
 			},
 			diff: cliRun{
 				stdout: "id.yaml\n" +
-					"  Delete PersesDashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n",
-				err: "1 difference pending",
+					"  Delete PersesDashboard \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete PersesDashboard \"inferred\" (dash0-cli_987b7915740880b8da42807caedee744)\n" +
+					"origin.yaml\n" +
+					"  Delete PersesDashboard \"checkout\" (o)\n",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/dashboards/dash0-cli_987b7915740880b8da42807caedee744?dataset=ds",
+				},
 			},
 			apply: cliRun{
-				stdout: "PersesDashboard \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				stdout: "PersesDashboard \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"PersesDashboard \"inferred\" (dash0-cli_987b7915740880b8da42807caedee744) deleted\n" +
+					"PersesDashboard \"checkout\" (o) deleted\n",
 				requests: []string{
 					"GET /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
+					"GET /api/dashboards/dash0-cli_987b7915740880b8da42807caedee744?dataset=ds",
+					"DELETE /api/dashboards/dash0-cli_987b7915740880b8da42807caedee744?dataset=ds",
+					"DELETE /api/dashboards/o?dataset=ds",
 				},
 			},
 		},
 		"spamfilter": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Spam filter \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Spam filter \"inferred\" (dash0-cli_5f062d5d70a7f4a76cffb64122831d1e)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Spam filter \"checkout\" (o)\n",
 			},
@@ -630,6 +997,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Spam filter\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Spam filter\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_5f062d5d70a7f4a76cffb64122831d1e\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -651,29 +1030,65 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Spam filter \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Spam filter \"inferred\" (dash0-cli_5f062d5d70a7f4a76cffb64122831d1e)\n" +
 					"origin.yaml\n" +
 					"  Delete Spam filter \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/spam-filters/dash0-cli_5f062d5d70a7f4a76cffb64122831d1e?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Spam filter \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Spam filter \"inferred\" (dash0-cli_5f062d5d70a7f4a76cffb64122831d1e) deleted\n" +
 					"Spam filter \"checkout\" (o) deleted\n",
 				stderr: "warning: spam filter \"checkout\" (11111111-1111-4111-8111-111111111111) was identified by dash0.com/id alone; --since deletes it at that id, or at its inferred origin when the id is not found, but a spam filter that an earlier dash0 version created by POST sits at a server-assigned id, and this delete misses it; set dash0.com/origin on spam filters you manage with --since\n",
 				requests: []string{
 					"GET /api/spam-filters/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/spam-filters/dash0-cli_8ecbbb9380552fc47bafd305cbaccb0e?dataset=ds",
+					"GET /api/spam-filters/dash0-cli_5f062d5d70a7f4a76cffb64122831d1e?dataset=ds",
+					"DELETE /api/spam-filters/dash0-cli_5f062d5d70a7f4a76cffb64122831d1e?dataset=ds",
 					"DELETE /api/spam-filters/o?dataset=ds",
 				},
 			},
 		},
 		"notificationchannel": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
+					"  id.yaml\n" +
+					"    * Delete Notification channel \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Notification channel \"inferred\" (dash0-cli_2364f55867bed82210f04fe28b991a28)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Notification channel \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"id.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Notification channel\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Notification channel\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_2364f55867bed82210f04fe28b991a28\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
 					"  {\n" +
 					"    \"path\": \"origin.yaml\",\n" +
 					"    \"changes\": [\n" +
@@ -689,22 +1104,37 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"]\n",
 			},
 			diff: cliRun{
-				stdout: "origin.yaml\n" +
+				stdout: "id.yaml\n" +
+					"  Delete Notification channel \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Notification channel \"inferred\" (dash0-cli_2364f55867bed82210f04fe28b991a28)\n" +
+					"origin.yaml\n" +
 					"  Delete Notification channel \"checkout\" (o)\n",
-				err: "1 difference pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/notification-channels/dash0-cli_2364f55867bed82210f04fe28b991a28",
+				},
 			},
 			apply: cliRun{
-				stdout: "Notification channel \"checkout\" (o) deleted\n",
+				stdout: "Notification channel \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Notification channel \"inferred\" (dash0-cli_2364f55867bed82210f04fe28b991a28) deleted\n" +
+					"Notification channel \"checkout\" (o) deleted\n",
 				requests: []string{
+					"GET /api/notification-channels/11111111-1111-4111-8111-111111111111",
+					"DELETE /api/notification-channels/dash0-cli_3ff09d342d572e09165753286efcd67f",
+					"GET /api/notification-channels/dash0-cli_2364f55867bed82210f04fe28b991a28",
+					"DELETE /api/notification-channels/dash0-cli_2364f55867bed82210f04fe28b991a28",
 					"DELETE /api/notification-channels/o",
 				},
 			},
 		},
 		"team": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Team \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Team \"inferred\" (dash0-cli_8b742f26990688092a2ad5bbb6af74ab)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Team \"checkout\" (o)\n",
 			},
@@ -718,6 +1148,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Team\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Team\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_8b742f26990688092a2ad5bbb6af74ab\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -739,29 +1181,65 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Team \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Team \"inferred\" (dash0-cli_8b742f26990688092a2ad5bbb6af74ab)\n" +
 					"origin.yaml\n" +
 					"  Delete Team \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/teams/dash0-cli_8b742f26990688092a2ad5bbb6af74ab",
+				},
 			},
 			apply: cliRun{
 				stdout: "Team \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Team \"inferred\" (dash0-cli_8b742f26990688092a2ad5bbb6af74ab) deleted\n" +
 					"Team \"checkout\" (o) deleted\n",
 				stderr: "warning: team \"checkout\" (11111111-1111-4111-8111-111111111111) was identified by dash0.com/id alone; --since deletes it at that id, or at its inferred origin when the id is not found, but a team that an earlier dash0 version created by POST sits at a server-assigned id, and this delete misses it; set dash0.com/origin on teams you manage with --since\n",
 				requests: []string{
 					"GET /api/teams/11111111-1111-4111-8111-111111111111",
 					"DELETE /api/teams/dash0-cli_bcd2e925dfd133e960739b9c63643445",
+					"GET /api/teams/dash0-cli_8b742f26990688092a2ad5bbb6af74ab",
+					"DELETE /api/teams/dash0-cli_8b742f26990688092a2ad5bbb6af74ab",
 					"DELETE /api/teams/o",
 				},
 			},
 		},
 		"timeseriesaggregation": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
+					"  id.yaml\n" +
+					"    * Delete Time series aggregation \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Time series aggregation \"inferred\" (dash0-cli_0deae68144b75e1f1bafd050a9e1391f)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Time series aggregation \"checkout\" (o)\n",
 			},
 			dryRunJSON: cliRun{
 				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"id.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Time series aggregation\",\n" +
+					"        \"name\": \"checkout\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Time series aggregation\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_0deae68144b75e1f1bafd050a9e1391f\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
 					"  {\n" +
 					"    \"path\": \"origin.yaml\",\n" +
 					"    \"changes\": [\n" +
@@ -777,13 +1255,26 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"]\n",
 			},
 			diff: cliRun{
-				stdout: "origin.yaml\n" +
+				stdout: "id.yaml\n" +
+					"  Delete Time series aggregation \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Time series aggregation \"inferred\" (dash0-cli_0deae68144b75e1f1bafd050a9e1391f)\n" +
+					"origin.yaml\n" +
 					"  Delete Time series aggregation \"checkout\" (o)\n",
-				err: "1 difference pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/time-series-aggregations/dash0-cli_0deae68144b75e1f1bafd050a9e1391f?dataset=ds",
+				},
 			},
 			apply: cliRun{
-				stdout: "Time series aggregation \"checkout\" (o) deleted\n",
+				stdout: "Time series aggregation \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Time series aggregation \"inferred\" (dash0-cli_0deae68144b75e1f1bafd050a9e1391f) deleted\n" +
+					"Time series aggregation \"checkout\" (o) deleted\n",
 				requests: []string{
+					"GET /api/time-series-aggregations/11111111-1111-4111-8111-111111111111?dataset=ds",
+					"DELETE /api/time-series-aggregations/dash0-cli_41239827ed36ba40e01de4cc9d4e8315?dataset=ds",
+					"GET /api/time-series-aggregations/dash0-cli_0deae68144b75e1f1bafd050a9e1391f?dataset=ds",
+					"DELETE /api/time-series-aggregations/dash0-cli_0deae68144b75e1f1bafd050a9e1391f?dataset=ds",
 					"DELETE /api/time-series-aggregations/o?dataset=ds",
 				},
 			},
@@ -842,9 +1333,11 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 		},
 		"skill": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Agent0 skill \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Agent0 skill \"inferred\" (dash0-cli_51c4c1459ed2c2c05793ac366152e767)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Agent0 skill \"checkout\" (o)\n",
 			},
@@ -858,6 +1351,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Agent0 skill\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Agent0 skill\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_51c4c1459ed2c2c05793ac366152e767\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -879,16 +1384,24 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Agent0 skill \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Agent0 skill \"inferred\" (dash0-cli_51c4c1459ed2c2c05793ac366152e767)\n" +
 					"origin.yaml\n" +
 					"  Delete Agent0 skill \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/agent0/custom-skills/dash0-cli_51c4c1459ed2c2c05793ac366152e767",
+				},
 			},
 			apply: cliRun{
 				stdout: "Agent0 skill \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Agent0 skill \"inferred\" (dash0-cli_51c4c1459ed2c2c05793ac366152e767) deleted\n" +
 					"Agent0 skill \"checkout\" (o) deleted\n",
 				requests: []string{
 					"GET /api/agent0/custom-skills/11111111-1111-4111-8111-111111111111",
 					"DELETE /api/agent0/custom-skills/dash0-cli_95637659fc967c84d5d13302af42475c",
+					"GET /api/agent0/custom-skills/dash0-cli_51c4c1459ed2c2c05793ac366152e767",
+					"DELETE /api/agent0/custom-skills/dash0-cli_51c4c1459ed2c2c05793ac366152e767",
 					"DELETE /api/agent0/custom-skills/o",
 				},
 			},
@@ -929,9 +1442,11 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 		},
 		"generativeaievaluation": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Eval \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Eval \"inferred\" (dash0-cli_fd5d5116fc6e2385499da11debfc3f23)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Eval \"checkout\" (o)\n",
 			},
@@ -945,6 +1460,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Eval\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Eval\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_fd5d5116fc6e2385499da11debfc3f23\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -966,26 +1493,36 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Eval \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Eval \"inferred\" (dash0-cli_fd5d5116fc6e2385499da11debfc3f23)\n" +
 					"origin.yaml\n" +
 					"  Delete Eval \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/generative-ai-evaluations/dash0-cli_fd5d5116fc6e2385499da11debfc3f23?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Eval \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Eval \"inferred\" (dash0-cli_fd5d5116fc6e2385499da11debfc3f23) deleted\n" +
 					"Eval \"checkout\" (o) deleted\n",
 				stderr: "warning: eval \"checkout\" (11111111-1111-4111-8111-111111111111) was identified by dash0.com/id alone; --since deletes it at that id, or at its inferred origin when the id is not found, but an eval that an earlier dash0 version created by POST sits at a server-assigned id, and this delete misses it; set dash0.com/origin on evals you manage with --since\n",
 				requests: []string{
 					"GET /api/generative-ai-evaluations/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/generative-ai-evaluations/dash0-cli_a066261debeec3968b41f4a0d21806cd?dataset=ds",
+					"GET /api/generative-ai-evaluations/dash0-cli_fd5d5116fc6e2385499da11debfc3f23?dataset=ds",
+					"DELETE /api/generative-ai-evaluations/dash0-cli_fd5d5116fc6e2385499da11debfc3f23?dataset=ds",
 					"DELETE /api/generative-ai-evaluations/o?dataset=ds",
 				},
 			},
 		},
 		"signaltometrics": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Signal-to-metrics rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Signal-to-metrics rule \"inferred\" (dash0-cli_7759667f07ef098998a7d4d6be729c24)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Signal-to-metrics rule \"checkout\" (o)\n",
 			},
@@ -999,6 +1536,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Signal-to-metrics rule\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Signal-to-metrics rule\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_7759667f07ef098998a7d4d6be729c24\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -1020,26 +1569,36 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Signal-to-metrics rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Signal-to-metrics rule \"inferred\" (dash0-cli_7759667f07ef098998a7d4d6be729c24)\n" +
 					"origin.yaml\n" +
 					"  Delete Signal-to-metrics rule \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/signal-to-metrics/dash0-cli_7759667f07ef098998a7d4d6be729c24?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Signal-to-metrics rule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Signal-to-metrics rule \"inferred\" (dash0-cli_7759667f07ef098998a7d4d6be729c24) deleted\n" +
 					"Signal-to-metrics rule \"checkout\" (o) deleted\n",
 				stderr: "warning: signal-to-metrics rule \"checkout\" (11111111-1111-4111-8111-111111111111) was identified by dash0.com/id alone; --since deletes it at that id, or at its inferred origin when the id is not found, but a signal-to-metrics rule that an earlier dash0 version created by POST sits at a server-assigned id, and this delete misses it; set dash0.com/origin on signal-to-metrics rules you manage with --since\n",
 				requests: []string{
 					"GET /api/signal-to-metrics/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/signal-to-metrics/dash0-cli_6a41e519ef6e238e992ee15aef91eeb4?dataset=ds",
+					"GET /api/signal-to-metrics/dash0-cli_7759667f07ef098998a7d4d6be729c24?dataset=ds",
+					"DELETE /api/signal-to-metrics/dash0-cli_7759667f07ef098998a7d4d6be729c24?dataset=ds",
 					"DELETE /api/signal-to-metrics/o?dataset=ds",
 				},
 			},
 		},
 		"sampling": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Sampling rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Sampling rule \"inferred\" (dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Sampling rule \"checkout\" (o)\n",
 			},
@@ -1053,6 +1612,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Sampling rule\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Sampling rule\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -1074,26 +1645,36 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Sampling rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Sampling rule \"inferred\" (dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c)\n" +
 					"origin.yaml\n" +
 					"  Delete Sampling rule \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/sampling-rules/dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Sampling rule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Sampling rule \"inferred\" (dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c) deleted\n" +
 					"Sampling rule \"checkout\" (o) deleted\n",
 				stderr: "warning: sampling rule \"checkout\" (11111111-1111-4111-8111-111111111111) was identified by dash0.com/id alone; --since deletes it at that id, or at its inferred origin when the id is not found, but a sampling rule that an earlier dash0 version created by POST sits at a server-assigned id, and this delete misses it; set dash0.com/origin on sampling rules you manage with --since\n",
 				requests: []string{
 					"GET /api/sampling-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/sampling-rules/dash0-cli_e284652e8ae253e0ae52087d4ea1dee1?dataset=ds",
+					"GET /api/sampling-rules/dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c?dataset=ds",
+					"DELETE /api/sampling-rules/dash0-cli_b7c250afd8e2f09be1b3bbfc20c80a0c?dataset=ds",
 					"DELETE /api/sampling-rules/o?dataset=ds",
 				},
 			},
 		},
 		"telemetrytransformationrule": {
 			dryRun: cliRun{
-				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+				stdout: "Dry run: 0 documents from 0 files validated; 3 deletions pending due to --since '$REF'\n" +
 					"  id.yaml\n" +
 					"    * Delete Telemetry transformation rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  inferred.yaml\n" +
+					"    * Delete Telemetry transformation rule \"inferred\" (dash0-cli_977a47ffb752d454582209bf45b680f2)\n" +
 					"  origin.yaml\n" +
 					"    * Delete Telemetry transformation rule \"checkout\" (o)\n",
 			},
@@ -1107,6 +1688,18 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 					"        \"kind\": \"Telemetry transformation rule\",\n" +
 					"        \"name\": \"checkout\",\n" +
 					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"inferred.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"Telemetry transformation rule\",\n" +
+					"        \"name\": \"inferred\",\n" +
+					"        \"originOrId\": \"dash0-cli_977a47ffb752d454582209bf45b680f2\",\n" +
 					"        \"since\": \"$REF\"\n" +
 					"      }\n" +
 					"    ]\n" +
@@ -1128,16 +1721,24 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			diff: cliRun{
 				stdout: "id.yaml\n" +
 					"  Delete Telemetry transformation rule \"checkout\" (11111111-1111-4111-8111-111111111111)\n" +
+					"inferred.yaml\n" +
+					"  Delete Telemetry transformation rule \"inferred\" (dash0-cli_977a47ffb752d454582209bf45b680f2)\n" +
 					"origin.yaml\n" +
 					"  Delete Telemetry transformation rule \"checkout\" (o)\n",
-				err: "2 differences pending",
+				err: "3 differences pending",
+				requests: []string{
+					"GET /api/telemetry-transformation-rules/dash0-cli_977a47ffb752d454582209bf45b680f2?dataset=ds",
+				},
 			},
 			apply: cliRun{
 				stdout: "Telemetry transformation rule \"checkout\" (11111111-1111-4111-8111-111111111111) deleted\n" +
+					"Telemetry transformation rule \"inferred\" (dash0-cli_977a47ffb752d454582209bf45b680f2) deleted\n" +
 					"Telemetry transformation rule \"checkout\" (o) deleted\n",
 				requests: []string{
 					"GET /api/telemetry-transformation-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"DELETE /api/telemetry-transformation-rules/dash0-cli_8a9a93a032a26d7627103a123c5aae17?dataset=ds",
+					"GET /api/telemetry-transformation-rules/dash0-cli_977a47ffb752d454582209bf45b680f2?dataset=ds",
+					"DELETE /api/telemetry-transformation-rules/dash0-cli_977a47ffb752d454582209bf45b680f2?dataset=ds",
 					"DELETE /api/telemetry-transformation-rules/o?dataset=ds",
 				},
 			},
@@ -1147,7 +1748,11 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 	for _, kind := range asset.ValidKinds {
 		t.Run(kind, func(t *testing.T) {
 			target := filepath.Join(repoDir, kind)
-			server := newFakeAPI(t)
+			server, _ := newFakeAPI(t)
+			// Apply the documents as they were at the ref, so --since finds what
+			// apply wrote.
+			seeded := runCLI(t, server, placeholders, false, "apply", "-f", checkoutAt(t, repoDir, ref, kind))
+			require.Empty(t, seeded.err)
 			got := sinceCharacterization{
 				dryRun:     runCLI(t, server, placeholders, false, "apply", "-f", target, "--since", ref, "--dry-run"),
 				dryRunJSON: runCLI(t, server, placeholders, true, "apply", "-f", target, "--since", ref, "--dry-run"),
@@ -1210,7 +1815,7 @@ func TestApplyValidation_KindCharacterization(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			file := writeAssetFile(t, dir, invalidKindDocument(t, kind))
-			server := newFakeAPI(t)
+			server, _ := newFakeAPI(t)
 			run := runCLI(t, server, map[string]string{"$DIR": dir}, false, "apply", "-f", file)
 			assert.Empty(t, run.requests)
 			assertCharacterization(t, want, run.err)
@@ -1617,12 +2222,11 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
 					"   labels:\n" +
-					"     dash0.com/origin: dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\n" +
-					"   name: checkout\n",
+					"     dash0.com/id: 11111111-1111-4111-8111-111111111111\n" +
+					"     dash0.com/origin: dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\n",
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -1634,7 +2238,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"        \"op\": \"update\",\n" +
 					"        \"kind\": \"Synthetic check\",\n" +
 					"        \"name\": \"checkout\",\n" +
-					"        \"originOrId\": \"dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\"\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
 					"      }\n" +
 					"    ]\n" +
 					"  }\n" +
@@ -1642,7 +2246,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
 				},
 			},
 			applyUpdate: cliRun{
@@ -1653,12 +2256,11 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
 					"   labels:\n" +
-					"     dash0.com/origin: dash0-cli_f2debf26c52f473e7a4b1816c6f299ca\n" +
+					"     dash0.com/id: 11111111-1111-4111-8111-111111111111\n" +
 					"   name: checkout\n",
 				requests: []string{
 					"GET /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
-					"PUT /api/synthetic-checks/dash0-cli_f2debf26c52f473e7a4b1816c6f299ca?dataset=ds",
+					"PUT /api/synthetic-checks/11111111-1111-4111-8111-111111111111?dataset=ds",
 				},
 			},
 		},
@@ -1823,12 +2425,11 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
 					"   labels:\n" +
-					"     dash0.com/origin: dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\n" +
-					"   name: checkout\n",
+					"     dash0.com/id: 11111111-1111-4111-8111-111111111111\n" +
+					"     dash0.com/origin: dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\n",
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -1840,7 +2441,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"        \"op\": \"update\",\n" +
 					"        \"kind\": \"View\",\n" +
 					"        \"name\": \"checkout\",\n" +
-					"        \"originOrId\": \"dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\"\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
 					"      }\n" +
 					"    ]\n" +
 					"  }\n" +
@@ -1848,7 +2449,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
 				},
 			},
 			applyUpdate: cliRun{
@@ -1859,12 +2459,11 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  annotations:\n" +
 					"+    dash0.com/folder-path: /changed\n" +
 					"   labels:\n" +
-					"     dash0.com/origin: dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870\n" +
+					"     dash0.com/id: 11111111-1111-4111-8111-111111111111\n" +
 					"   name: checkout\n",
 				requests: []string{
 					"GET /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
-					"PUT /api/views/dash0-cli_7440a9a04e8812130e9c4dcbc5a3c870?dataset=ds",
+					"PUT /api/views/11111111-1111-4111-8111-111111111111?dataset=ds",
 				},
 			},
 		},
@@ -1951,7 +2550,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -1963,7 +2561,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"        \"op\": \"update\",\n" +
 					"        \"kind\": \"Recording rule\",\n" +
 					"        \"name\": \"checkout\",\n" +
-					"        \"originOrId\": \"dash0-cli_dd2229d9c437266800ab5a5d1a8dd019\"\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
 					"      }\n" +
 					"    ]\n" +
 					"  }\n" +
@@ -1972,14 +2570,13 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
 				},
 			},
 			applyUpdate: cliRun{
 				stdout: "Check rule \"g - a\": no changes\n" +
 					"--- Recording rule (before)\n" +
 					"+++ Recording rule (after)\n" +
-					"@@ -6,5 +6,5 @@\n" +
+					"@@ -4,5 +4,5 @@\n" +
 					"   groups:\n" +
 					"   - name: g\n" +
 					"     rules:\n" +
@@ -1990,8 +2587,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"GET /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"PUT /api/alerting/check-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 					"GET /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
-					"PUT /api/recording-rules/dash0-cli_dd2229d9c437266800ab5a5d1a8dd019?dataset=ds",
+					"PUT /api/recording-rules/11111111-1111-4111-8111-111111111111?dataset=ds",
 				},
 			},
 		},
@@ -2068,7 +2664,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -2080,7 +2675,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"        \"op\": \"update\",\n" +
 					"        \"kind\": \"PersesDashboard\",\n" +
 					"        \"name\": \"changed\",\n" +
-					"        \"originOrId\": \"dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23\"\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
 					"      }\n" +
 					"    ]\n" +
 					"  }\n" +
@@ -2088,7 +2683,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
 				},
 			},
 			applyUpdate: cliRun{
@@ -2105,8 +2699,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"   duration: 5m\n",
 				requests: []string{
 					"GET /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
-					"GET /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
-					"PUT /api/dashboards/dash0-cli_dc6fd4345ef58576eb19431fc1ccfa23?dataset=ds",
+					"PUT /api/dashboards/11111111-1111-4111-8111-111111111111?dataset=ds",
 				},
 			},
 		},
@@ -2594,7 +3187,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
 				},
 			},
 			diffUpdateJSON: cliRun{
@@ -2614,7 +3206,6 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				err: "1 difference pending",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
 				},
 			},
 			applyUpdate: cliRun{
@@ -2628,8 +3219,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+  name: changed\n",
 				requests: []string{
 					"GET /api/datasets/11111111-1111-4111-8111-111111111111",
-					"GET /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
-					"PUT /api/datasets/dash0-cli_6607c9b6b409c12240c46a45369b2c8c",
+					"PUT /api/datasets/11111111-1111-4111-8111-111111111111",
 				},
 			},
 		},
@@ -3301,7 +3891,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			placeholders := map[string]string{"$DIR": dir}
-			server := newFakeAPI(t)
+			server, fake := newFakeAPI(t)
 			file := writeAssetFile(t, dir, kindDocument(t, kind))
 			var got outputCharacterization
 			got.dryRun = runCLI(t, server, placeholders, false, "apply", "-f", file, "--dry-run")
@@ -3309,6 +3899,10 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 			got.diffCreate = runCLI(t, server, placeholders, false, "diff", "-f", file)
 			got.diffCreateJSON = runCLI(t, server, placeholders, true, "diff", "-f", file)
 			got.applyCreate = runCLI(t, server, placeholders, false, "apply", "-f", file)
+			// A document routed by id was created at its inferred origin, because
+			// the id was not found. Serving it at the id too makes the update find
+			// it there and write at the id.
+			fake.serveAtID(got.applyCreate.requests, characterizationID)
 			writeAssetFile(t, dir, changedKindDocument(t, kind))
 			got.diffUpdate = runCLI(t, server, placeholders, false, "diff", "-f", file)
 			got.diffUpdateJSON = runCLI(t, server, placeholders, true, "diff", "-f", file)
