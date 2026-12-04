@@ -50,6 +50,14 @@ func (c *keyRecordingClient) GetAwsMetricScrapeConfig(_ context.Context, key str
 	return nil, c.notFound("GetAwsMetricScrapeConfig", key)
 }
 
+func (c *keyRecordingClient) FindDarkplaneRepository(_ context.Context, slug string) (*dash0api.RepositoryDefinition, error) {
+	return nil, c.notFound("FindDarkplaneRepository", slug)
+}
+
+func (c *keyRecordingClient) GetDarkplaneRepositorySettings(_ context.Context, key string) (*dash0api.RepositorySettingsDefinition, error) {
+	return nil, c.notFound("GetDarkplaneRepositorySettings", key)
+}
+
 func (c *keyRecordingClient) GetView(_ context.Context, key string, _ *string) (*dash0api.ViewDefinition, error) {
 	return nil, c.notFound("GetView", key)
 }
@@ -181,6 +189,9 @@ func characterizationDocument(kind string, variant identifierVariant) string {
 			"spec:\n  enabled: false\n  signal: logs\n  context: log\n  transformations:\n    - name: t\n      statements:\n        - set(log.body, \"x\")\n"
 	case "awsmetricscrapeconfig":
 		return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n" + labelBlock + "spec:\n  namespaces: []\n"
+	case "darkplanerepositorysettings":
+		return "apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n  name: acme/n\n" + labelBlock +
+			"spec:\n  botMode: auto_approve\n  triggerMode: auto\n  waitForChecks: true\n  softThreshold: 75\n  softRiskCriteria: []\n  pathRules: []\n"
 	}
 	panic("no characterization document for kind " + kind)
 }
@@ -312,6 +323,13 @@ func TestUpsertKey_Characterization(t *testing.T) {
 			withOrigin:  {"", "", "error: Dash0AwsMetricScrapeConfig requires metadata.labels[\"dash0.com/id\"]: it is the id of the AWS integration whose scrape config the document replaces"},
 			withID:      {"i", "i", "GetAwsMetricScrapeConfig(i) error: AWS integration \"i\" not found (status: 404)"},
 			withBoth:    {"i", "i", "GetAwsMetricScrapeConfig(i) error: AWS integration \"i\" not found (status: 404)"},
+		},
+		"darkplanerepositorysettings": {
+			// The repository is named by its id label, else by its owner/repo slug; there is no origin.
+			withNeither: {"acme/n", "", "FindDarkplaneRepository(acme/n) error: repository \"acme/n\" not found (status: 404)"},
+			withOrigin:  {"acme/n", "", "FindDarkplaneRepository(acme/n) error: repository \"acme/n\" not found (status: 404)"},
+			withID:      {"i", "i", "GetDarkplaneRepositorySettings(i) error: repository \"i\" not found (status: 404)"},
+			withBoth:    {"i", "i", "GetDarkplaneRepositorySettings(i) error: repository \"i\" not found (status: 404)"},
 		},
 		"generativeaievaluation": {
 			withNeither: {"", "", "GetGenerativeAiEvaluation(dash0-cli_d480f2fd11254a8ae007e52fc33719e4)"},

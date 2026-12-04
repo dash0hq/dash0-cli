@@ -323,6 +323,32 @@ var kinds = map[string]kindBehavior{
 			return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
 		},
 	},
+	"darkplanerepositorysettings": {
+		displayName: DarkplaneRepositorySettingsDisplayKind,
+		decodeHeader: header(func(settings *dash0api.RepositorySettingsDefinition) (string, string) {
+			return settings.Metadata.Name, dash0api.GetDarkplaneRepositorySettingsID(settings)
+		}),
+		// Organization-level: the repository decides the dataset, so the
+		// CLI's --dataset is not passed.
+		apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+			settings, _, err := ParseDarkplaneRepositorySettings(doc.Raw)
+			if err != nil {
+				return nil, err
+			}
+			ref, ok := DarkplaneRepositorySettingsTarget(settings)
+			if !ok {
+				return nil, ErrDarkplaneRepositorySettingsMissingTarget
+			}
+			result, err := ImportDarkplaneRepositorySettings(ctx, apiClient, doc.Raw, settings, ref)
+			if err != nil {
+				if explained := ExplainDarkplaneRepositorySettingsError(err, ref); explained != nil {
+					return nil, explained
+				}
+				return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "repository", AssetID: ref.String()})
+			}
+			return []AppliedAsset{{Kind: DarkplaneRepositorySettingsKind, ImportResult: result}}, nil
+		},
+	},
 	"generativeaievaluation": {
 		displayName: GenerativeAiEvaluationDisplayName,
 		decodeHeader: header(func(evaluation *dash0api.GenerativeAiEvaluationDefinition) (string, string) {

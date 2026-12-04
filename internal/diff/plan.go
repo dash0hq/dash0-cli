@@ -254,6 +254,25 @@ func planDocument(ctx context.Context, apiClient dash0api.Client, doc asset.Docu
 		}
 		return []docPlan{{displayKind: asset.AwsMetricScrapeConfigKind, name: dash0api.GetAwsMetricScrapeConfigName(cfg), plan: plan}}, nil
 
+	case "darkplanerepositorysettings":
+		settings, _, err := asset.ParseDarkplaneRepositorySettings(doc.Raw)
+		if err != nil {
+			return nil, err
+		}
+		ref, ok := asset.DarkplaneRepositorySettingsTarget(settings)
+		if !ok {
+			return nil, asset.ErrDarkplaneRepositorySettingsMissingTarget
+		}
+		plan, err := asset.PlanDarkplaneRepositorySettings(ctx, apiClient, doc.Raw, settings, ref)
+		if err != nil {
+			return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "repository", AssetID: ref.String()})
+		}
+		name := settings.Metadata.Name
+		if before, ok := plan.Before.(*dash0api.RepositorySettingsDefinition); ok {
+			name = before.Metadata.Name
+		}
+		return []docPlan{{displayKind: asset.DarkplaneRepositorySettingsKind, name: name, plan: plan}}, nil
+
 	case "generativeaievaluation":
 		var evaluation dash0api.GenerativeAiEvaluationDefinition
 		if err := dash0yaml.Unmarshal(doc.Raw, &evaluation); err != nil {

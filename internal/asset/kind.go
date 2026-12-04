@@ -27,7 +27,7 @@ func IsValidKind(kind string) bool {
 // ValidKinds lists every normalized kind apply accepts. A test checks that
 // kinds holds every behavior for each one, and that diff's planDocument
 // handles each one.
-var ValidKinds = []string{"dashboard", "ephemeraldashboard", "checkrule", "syntheticcheck", "slo", "view", "prometheusrule", "persesdashboard", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "dataset", "skill", "awsmetricscrapeconfig", "generativeaievaluation", "signaltometrics", "sampling", "telemetrytransformationrule"}
+var ValidKinds = []string{"dashboard", "ephemeraldashboard", "checkrule", "syntheticcheck", "slo", "view", "prometheusrule", "persesdashboard", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "dataset", "skill", "awsmetricscrapeconfig", "generativeaievaluation", "signaltometrics", "sampling", "telemetrytransformationrule", "darkplanerepositorysettings"}
 
 // KindDisplayName returns the human-readable name for an asset kind.
 // Multi-word kinds like "CheckRule" become "Check rule" and "SyntheticCheck"
