@@ -17,6 +17,7 @@ func TestKinds_EveryValidKindHasEveryBehavior(t *testing.T) {
 		assert.NotEmptyf(t, behavior.displayName, "kind %q has no display name", kind)
 		assert.NotNilf(t, behavior.decodeHeader, "kind %q has no header decoder", kind)
 		assert.NotNilf(t, behavior.apply, "kind %q has no apply", kind)
+		assert.NotNilf(t, behavior.plan, "kind %q has no plan", kind)
 	}
 }
 

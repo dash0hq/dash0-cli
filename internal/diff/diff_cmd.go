@@ -208,8 +208,8 @@ func planEach(ctx context.Context, apiClient dash0api.Client, documents []asset.
 			}
 			// A denied id read leaves no key, but apply creates the dataset
 			// first, so the id is not found and the write goes to the origin.
-			if len(plans) == 1 && plans[0].readDenied && plans[0].plan.Key == "" {
-				plans[0].plan.Key = asset.DocumentCreateOrigin(doc, dataset)
+			if len(plans) == 1 && plans[0].ReadDenied && plans[0].Plan.Key == "" {
+				plans[0].Plan.Key = asset.DocumentCreateOrigin(doc, dataset)
 			}
 			planned[i] = plannedDoc{doc: doc, plans: plans}
 		}()
@@ -231,9 +231,9 @@ func firstError(errs []error) error {
 func warnDeniedReads(planned []plannedDoc, dataset *string) {
 	for _, pd := range planned {
 		for _, p := range pd.plans {
-			if p.readDenied {
+			if p.ReadDenied {
 				fmt.Fprintf(os.Stderr, "warning: %s %q (%s): read denied in dataset %q, assumed new because this run creates %q; a token without access to %q gives the same result\n",
-					asset.KindDisplayName(p.displayKind), p.name, p.plan.Key, *dataset, *dataset, *dataset)
+					asset.KindDisplayName(p.DisplayKind), p.Name, p.Plan.Key, *dataset, *dataset, *dataset)
 			}
 		}
 	}
@@ -248,7 +248,7 @@ func createsDataset(planned []plannedDoc, dataset *string) bool {
 	for _, pd := range planned {
 		for _, p := range pd.plans {
 			// A create writes at the dataset's origin, so compare its slug.
-			if proposed, ok := p.plan.Proposed.(*dash0api.DatasetDefinition); ok && p.plan.Action == asset.ActionCreated && dash0api.GetDatasetID(proposed) == *dataset {
+			if proposed, ok := p.Plan.Proposed.(*dash0api.DatasetDefinition); ok && p.Plan.Action == asset.ActionCreated && dash0api.GetDatasetID(proposed) == *dataset {
 				return true
 			}
 		}
@@ -265,10 +265,10 @@ func checkInferredOriginWrites(planned []plannedDoc, dataset *string) error {
 		for _, dp := range p.plans {
 			var err error
 			switch {
-			case dp.identity != nil:
-				err = writes.Claim(*dp.identity, dp.plan.Key, p.doc.Location())
+			case dp.Identity != nil:
+				err = writes.Claim(*dp.Identity, dp.Plan.Key, p.doc.Location())
 			case len(p.plans) == 1:
-				err = writes.ClaimDocument(p.doc, dataset, dp.plan.Key)
+				err = writes.ClaimDocument(p.doc, dataset, dp.Plan.Key)
 			}
 			if err != nil {
 				return fmt.Errorf("%s (%s): %w", p.doc.Location(), p.doc.Kind, err)
