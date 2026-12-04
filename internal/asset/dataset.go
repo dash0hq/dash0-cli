@@ -64,6 +64,9 @@ func ImportDataset(ctx context.Context, apiClient dash0api.Client, dataset *dash
 	if err != nil {
 		return ImportResult{}, err
 	}
+	// The PUT response holds the bundle a permission level expands to, so the
+	// diff against the aligned Before must see it in the document's terms too.
+	dash0api.AlignDatasetPermissionLevels(dataset, result)
 	return ImportResult{Name: dash0api.GetDatasetName(result), ID: dash0api.GetDatasetID(result), Action: plan.Action, Before: plan.Before, After: result}, nil
 }
 
@@ -90,6 +93,9 @@ func PlanDataset(ctx context.Context, apiClient dash0api.Client, dataset *dash0a
 	// The stored origin keeps the diff to what changes; ImportDataset clears
 	// it before the write.
 	setDatasetOrigin(dataset, dash0api.GetDatasetOrigin(route.Stored))
+	// The server stores a permission level as its full bundle, so a document
+	// that names a level would otherwise always show a change.
+	dash0api.AlignDatasetPermissionLevels(dataset, route.Stored)
 	plan.Action, plan.Before = ActionUpdated, route.Stored
 	return plan, nil
 }

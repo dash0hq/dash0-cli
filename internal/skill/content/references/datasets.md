@@ -178,4 +178,13 @@ spec:
     - role: basic_member
       actions:
         - dataset:read
+    - teamId: <team-id>
+      actions:
+        - dataset:read
+        - dataset:write
+    - userId: <user-id>
+      actions:
+        - dataset:read
+        - dataset:write
+        - dataset:delete
 ```

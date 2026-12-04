@@ -1724,3 +1724,52 @@ func TestDiff_Since_SoftDeletedAtTheInferredOriginIsNotListed(t *testing.T) {
 	assert.Contains(t, output, "No differences")
 	assert.Contains(t, stderr, "was already deleted")
 }
+
+var datasetEditBundle = []string{
+	"dataset:read", "dataset:createSyntheticCheck", "dataset:createCheckRule",
+	"dataset:createRecordingRuleGroup", "dataset:createSLO", "dataset:managePlatformVariablesAndSecrets",
+}
+
+// diffDatasetGrant diffs a dataset whose role grant holds actions against a stored edit bundle.
+func diffDatasetGrant(t *testing.T, actions string) (string, error) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(testutil.FixturesDir(), testutil.FixtureDatasetsGetSuccess))
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	stored["spec"].(map[string]any)["permissions"] = []any{map[string]any{"role": "basic_member", "actions": datasetEditBundle}}
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+
+	yamlFile := filepath.Join(t.TempDir(), "dataset.yaml")
+	doc := "apiVersion: dash0.com/v1alpha1\nkind: Dash0Dataset\nmetadata:\n  name: Production\n  labels:\n    dash0.com/id: production\nspec:\n  permissions:\n    - role: basic_member\n      actions: " + actions + "\n"
+	require.NoError(t, os.WriteFile(yamlFile, []byte(doc), 0644))
+	return runDiffCmd(t, "-f", yamlFile, "--api-url", server.URL)
+}
+
+func TestDiff_Dataset_PermissionLevelMatchingStoredBundleIsNoDifference(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	output, err := diffDatasetGrant(t, "[dataset:read, dataset:write]")
+
+	require.NoError(t, err)
+	assert.Contains(t, output, "No differences")
+}
+
+func TestDiff_Dataset_GranularListComparesLiterally(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	output, err := diffDatasetGrant(t, "[dataset:read, dataset:createCheckRule]")
+
+	require.Error(t, err)
+	assert.Contains(t, output, "-    - dataset:createSLO")
+}
+
+func TestDiff_Dataset_GranularListEqualToBundleIsNoDifference(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	output, err := diffDatasetGrant(t, "["+strings.Join(datasetEditBundle, ", ")+"]")
+
+	require.NoError(t, err)
+	assert.Contains(t, output, "No differences")
+}
