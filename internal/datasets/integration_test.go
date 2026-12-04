@@ -512,7 +512,7 @@ spec:
 	body := decodeDataset(t, puts[0])
 	require.NotNil(t, body.Spec.Permissions)
 	require.Len(t, *body.Spec.Permissions, 1)
-	assert.Equal(t, []dash0api.DatasetAction{dash0api.DatasetRead}, (*body.Spec.Permissions)[0].Actions)
+	assert.Equal(t, []dash0api.DatasetGrantAction{dash0api.DatasetGrantActionDatasetRead}, (*body.Spec.Permissions)[0].Actions)
 }
 
 func TestCreateDataset_SlugRequired(t *testing.T) {
@@ -1273,7 +1273,7 @@ func TestUpdateDataset_PermissionLevelMatchingStoredBundleIsNoChange(t *testing.
 			require.Len(t, puts, 1)
 			body := decodeDataset(t, puts[0])
 			require.NotNil(t, body.Spec.Permissions)
-			assert.Equal(t, []dash0api.DatasetAction{"dataset:read", "dataset:write"}, (*body.Spec.Permissions)[0].Actions, "the PUT sends the level, not the bundle")
+			assert.Equal(t, []dash0api.DatasetGrantAction{"dataset:read", "dataset:write"}, (*body.Spec.Permissions)[0].Actions, "the PUT sends the level, not the bundle")
 		})
 	}
 }

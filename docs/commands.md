@@ -1702,7 +1702,7 @@ For teams, stored member ids are compared as email addresses, so a file that lis
 Fields the API adds on write, such as the `dash0.com/source` label, the `dash0.com/enabled: "true"` annotation, and a check rule's default `enabled` and `interval`, do not count as a change when the local document leaves them out.
 A real change next to an ignored reorder may still show that reorder in the printed diff, but the comparison never reports a false "no differences".
 
-A notification channel's `spec.frequency` and a time series aggregation's `spec.priority` go back to their defaults, `10m0s` and `2`, when the local document leaves them out.
+A notification channel's `spec.frequency`, a time series aggregation's `spec.priority` and `spec.gaugeAggregation`, and a gauge signal-to-metrics rule's `spec.output.gaugeAggregation` go back to their defaults, `10m0s`, `2`, `last`, and `last`, when the local document leaves them out.
 `diff` therefore shows a stored value that differs from the default as a change to the default, and a stored default as no change.
 A grant in an Agent0 skill's `spec.permissions` that leaves out `defaultEnabled` keeps its stored value, so that is not a change either.
 
@@ -2196,6 +2196,44 @@ Optional `spec` fields: `priority`, `sample.delay`, `sample.staleAfter`, `match.
 When more than one aggregation matches a metric, only the one with the lowest `priority` applies; of two with the same `priority`, the one created first applies.
 The API rejects a `priority` outside that range with a 400.
 
+`spec.gaugeAggregation` sets how the copies of a gauge that several collectors report merge into one time series: `avg`, `sum`, `min`, `max`, or `last`.
+It applies to every gauge the aggregation matches, other metric types ignore it, and it is `last` when the document leaves it out.
+
+`spec.attributeModifications` is an ordered list of changes to the attributes of the aggregated series:
+
+- `keep_attributes` and `drop_attributes` keep or remove the attributes whose keys `spec.keyMatcher` matches.
+  `spec.context` limits them to `resource`, `scope`, or `datapoint` attributes; without it, they apply to all three.
+- `keep_entity` and `drop_entity` keep or remove the resource attributes of the OpenTelemetry entity types in `spec.entities`, such as `k8s.pod` or `k8s.deployment`.
+  They cover every attribute of an entity, including templated ones such as `k8s.deployment.label.<key>`, and set neither `spec.context` nor `spec.keyMatcher`.
+
+Aggregate the memory of all pods to one series per deployment:
+
+```yaml
+kind: Dash0TimeSeriesAggregation
+metadata:
+  name: pod-memory-by-deployment
+  labels:
+    dash0.com/origin: dash0-cli_pod-memory-by-deployment
+spec:
+  enabled: true
+  display:
+    name: Pod memory by deployment
+  match:
+    metricNameMatcher:
+      operator: is
+      value: k8s.pod.memory.working_set
+  sample:
+    interval: 5m
+  gaugeAggregation: sum
+  attributeModifications:
+    - kind: keep_entity
+      spec:
+        entities:
+          - k8s.deployment
+          - k8s.namespace
+          - k8s.cluster
+```
+
 Signal-to-metrics rule (dataset-scoped):
 
 ```yaml
@@ -2229,6 +2267,8 @@ spec:
 `spec.match.signal` is `logs` or `spans`, and `spec.match.filters` uses the same criteria as `--filter` (see [filter syntax](#filter-syntax)).
 Without `spec.output.type`, the rule counts matching log records, or records span durations as an exponential histogram.
 Set `spec.output.type` to `sum`, `gauge`, or `exponential-histogram` together with `spec.output.value`, an OTTL expression that computes the number to record.
+For a `gauge`, `spec.output.gaugeAggregation` sets how the copies that several collectors report merge into one time series: `avg`, `sum`, `min`, `max`, or `last`, the default.
+With `avg`, `sum`, `min`, or `max`, a collector that stops reporting, for example after a restart, keeps contributing its latest value for up to 10 minutes.
 `spec.output.keepResourceAttributes` and `spec.output.keepSignalAttributes` select the attributes that the metric keeps.
 `spec.targetDatasetMode` writes the metric to the rule's own dataset (`original`, the default), to `spec.alternativeDatasetId` (`alternative`), or to both (`both`).
 

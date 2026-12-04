@@ -13,7 +13,7 @@ import (
 )
 
 func TestSortDatasetPermissions(t *testing.T) {
-	d := &dash0api.DatasetDefinition{Spec: dash0api.DatasetSpec{Permissions: &[]dash0api.DatasetPermission{
+	d := &dash0api.DatasetDefinition{Spec: dash0api.DatasetSpec{Permissions: &[]dash0api.DatasetGrant{
 		{UserId: strPtr("alice@example.com")},
 		{TeamId: strPtr("team_1")},
 		{Role: strPtr("basic_member")},
@@ -34,7 +34,7 @@ func TestPrintDiff_Dataset_PermissionOrderIsNotAChange(t *testing.T) {
 	dashcolor.NoColor = true
 	defer func() { dashcolor.NoColor = false }()
 
-	build := func(perms ...dash0api.DatasetPermission) *dash0api.DatasetDefinition {
+	build := func(perms ...dash0api.DatasetGrant) *dash0api.DatasetDefinition {
 		return &dash0api.DatasetDefinition{
 			ApiVersion: DatasetAPIVersion,
 			Kind:       "Dash0Dataset",
@@ -42,8 +42,8 @@ func TestPrintDiff_Dataset_PermissionOrderIsNotAChange(t *testing.T) {
 			Spec:       dash0api.DatasetSpec{Permissions: &perms},
 		}
 	}
-	admin := dash0api.DatasetPermission{Role: strPtr("admin")}
-	team := dash0api.DatasetPermission{TeamId: strPtr("team_1")}
+	admin := dash0api.DatasetGrant{Role: strPtr("admin")}
+	team := dash0api.DatasetGrant{TeamId: strPtr("team_1")}
 
 	var buf bytes.Buffer
 	require.NoError(t, PrintDiff(&buf, "Dataset", "P", build(admin, team), build(team, admin)))
