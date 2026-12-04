@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.26.0
+
+
+### New Components
+
+
+- `github-actions`: Review dashboard changes in Dash0 before you merge: the new `preview-dashboards` action previews the dashboards of a pull request as ephemeral dashboards and comments the links on the pull request (#458)
+  The comment links each preview, and the dashboard it changes when that already exists, and later pushes update the same comment.
+  On a pull request from a fork, which gets no secrets, the action skips with a warning instead of failing.
+  It runs the experimental `dashboards preview` command and needs Dash0 CLI 1.23.0 or later.
+  See `.github/actions/preview-dashboards/README.md` for the full reference.
+  
+
+- `automerge`: `automerge settings get` and `automerge settings update` read and replace the AutoMerge settings of a repository (experimental), and `apply` accepts `DarkplaneRepositorySettings` documents (#440)
+  Name the repository by its `owner/repo` slug or its id. Export with `get -o yaml`, edit, and pass the file to `update -f`, with `--dry-run` to preview the diff.
+  The exported version makes the update fail if someone changed the settings in between.
+  `apply` replaces the settings of the repository named by `dash0.com/id` or the `metadata.name` slug, and `apply --since` resets the settings of a removed document to the defaults, keeping the repository and its settings history.
+  
+
+
+### Enhancements
+
+
+- `datasets`: Dataset documents can grant the View, Edit, and Maintain permission levels of the Dash0 UI, and reapplying them reports no changes. (#465)
+  Set a grant's `actions` to `[dataset:read]`, `[dataset:read, dataset:write]`, or `[dataset:read, dataset:write, dataset:delete]`.
+  Dash0 stores each level as the full list of actions it grants, and `apply`, `diff`, and `datasets update` compare the level with that list.
+  Other lists of granular actions still work as before.
+  
+
 ## 1.25.0
 
 
