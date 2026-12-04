@@ -213,6 +213,9 @@ func runApply(ctx context.Context, flags *applyFlags) error {
 	for _, doc := range datasetsFirst(documents) {
 		results, applyErr := asset.ApplyDocument(asset.WithInferredOriginWrites(ctx, writes, doc.Location()), apiClient, doc, dataset)
 		for _, r := range results {
+			for _, warning := range r.Warnings {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
 			displayKind := asset.KindDisplayName(r.Kind)
 			label := asset.FormatNameAndID(r.Name, r.ID)
 			applied = append(applied, fmt.Sprintf("%s %s", displayKind, label))
