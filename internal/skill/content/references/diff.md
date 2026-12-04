@@ -32,7 +32,7 @@ For teams, stored member ids are compared as email addresses, so a file that lis
 Fields the API adds on write, such as the `dash0.com/source` label, the `dash0.com/enabled: "true"` annotation, and a check rule's default `enabled` and `interval`, do not count as a change when the local document leaves them out.
 A real change next to an ignored reorder may still show that reorder in the printed diff, but the comparison never reports a false "no differences".
 
-A notification channel's `spec.frequency` and a time series aggregation's `spec.priority` go back to their defaults, `10m0s` and `2`, when the local document leaves them out.
+A notification channel's `spec.frequency`, a time series aggregation's `spec.priority` and `spec.gaugeAggregation`, and a gauge signal-to-metrics rule's `spec.output.gaugeAggregation` go back to their defaults, `10m0s`, `2`, `last`, and `last`, when the local document leaves them out.
 `diff` therefore shows a stored value that differs from the default as a change to the default, and a stored default as no change.
 A grant in an Agent0 skill's `spec.permissions` that leaves out `defaultEnabled` keeps its stored value, so that is not a change either.
 
