@@ -180,7 +180,7 @@ var topics = []topicSpec{
 		name:            "slos",
 		includeQuickRef: true,
 		sections:        []string{"slo documents and openslo v1 compatibility"},
-		assetYAMLLabels: []string{"SLO (Dash0's OpenSLO"},
+		assetYAMLLabels: []string{"SLO (Dash0's OpenSLO", "SLO with a threshold SLI"},
 		extraNote: routedKeyNote("SLO") + "\n\n" +
 			deletedAssetNote("slos", "SLO", "SLOs", "origin"),
 	},
