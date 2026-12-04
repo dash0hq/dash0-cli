@@ -133,6 +133,9 @@ func runUpdate(ctx context.Context, args []string, flags *updateFlags) error {
 		dataset.Metadata.Labels.Dash0Comorigin = nil
 	}
 
+	// The server stores a permission level as its full bundle; show it in the file's terms.
+	dash0api.AlignDatasetPermissionLevels(&dataset, before)
+
 	if flags.DryRun {
 		// A spec field left out of the file keeps its stored value, so the preview
 		// merges the file onto the stored dataset instead of showing omissions as removals.
@@ -152,5 +155,6 @@ func runUpdate(ctx context.Context, args []string, flags *updateFlags) error {
 		})
 	}
 
+	dash0api.AlignDatasetPermissionLevels(&dataset, result)
 	return asset.PrintDiff(os.Stdout, "Dataset", dash0api.GetDatasetName(result), before, result)
 }

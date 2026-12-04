@@ -111,6 +111,7 @@ func runUpdate(ctx context.Context, args []string, flags *asset.FileInputFlags) 
 		dash0api.ClearSignalToMetricsID(rule)
 	}
 	dash0api.StripSignalToMetricsServerFields(rule)
+	asset.ClearUpdateOrigin(rule)
 
 	result, err := apiClient.UpdateSignalToMetrics(ctx, key, rule, dataset)
 	if err != nil {

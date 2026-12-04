@@ -69,16 +69,18 @@ Supported asset types:
   - Dash0TimeSeriesAggregation
   - Dash0SignalToMetrics (signal-to-metrics rule)
   - Dash0Sampling (sampling rule)
+  - Dash0TelemetryTransformationRule
   - Dash0Dataset
   - Dash0Skill (Agent0 custom skill)
   - Dash0AwsMetricScrapeConfig
   - Dash0GenerativeAiEvaluation (eval)
+  - DarkplaneRepositorySettings (AutoMerge settings of a repository)
 
 A PrometheusRule CRD that mixes alerting and recording rules is dispatched to both endpoints; alerting rules become check rules and recording rules become a recording rule.
 
 If an asset exists, it will be updated. If it doesn't exist, it will be created.
 
-[experimental] Pass --since <ref> (requires --experimental/-X) to also delete assets whose definition existed at <ref> but is no longer present in -f's current contents, detected by identifier (id or origin), never by file path. A removed Dash0Dataset is deleted like any other kind, as a 30-day soft delete: dashboards, check rules, synthetic checks and views are kept for 30 days, and applying the same slug again within that time restores them; telemetry is removed as its retention expires. --force skips the per-deletion confirmation prompt and accepts a non-ancestor --since ref; --accept-non-ancestor-ref accepts a non-ancestor ref on its own, without also skipping the per-deletion prompt.` + internal.CONFIG_HINT,
+[experimental] Pass --since <ref> (requires --experimental/-X) to also delete assets whose definition existed at <ref> but is no longer present in -f's current contents, detected by identifier (id or origin), never by file path. A removed Dash0Dataset is deleted like any other kind, as a 30-day soft delete: dashboards, check rules, synthetic checks and views are kept for 30 days, and applying the same slug again within that time restores them; telemetry is removed as its retention expires. A removed DarkplaneRepositorySettings document resets the repository's AutoMerge settings to the defaults and keeps the repository. --force skips the per-deletion confirmation prompt and accepts a non-ancestor --since ref; --accept-non-ancestor-ref accepts a non-ancestor ref on its own, without also skipping the per-deletion prompt.` + internal.CONFIG_HINT,
 		Example: `  # Apply a single asset
   dash0 apply -f dashboard.yaml
 
@@ -211,6 +213,9 @@ func runApply(ctx context.Context, flags *applyFlags) error {
 	for _, doc := range datasetsFirst(documents) {
 		results, applyErr := asset.ApplyDocument(asset.WithInferredOriginWrites(ctx, writes, doc.Location()), apiClient, doc, dataset)
 		for _, r := range results {
+			for _, warning := range r.Warnings {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
 			displayKind := asset.KindDisplayName(r.Kind)
 			label := asset.FormatNameAndID(r.Name, r.ID)
 			applied = append(applied, fmt.Sprintf("%s %s", displayKind, label))

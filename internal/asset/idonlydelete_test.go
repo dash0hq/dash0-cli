@@ -6,16 +6,41 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Only these kinds warn before `apply --since` deletes an id-only document.
-func TestIDOnlyDeleteWarning_Kinds(t *testing.T) {
-	var warningKinds []string
+// Every kind decides whether `apply --since` warns before it deletes an id-only
+// document, so a new kind fails here until it is added to this map.
+func TestIDOnlyDeleteWarning_EveryKindDecides(t *testing.T) {
+	warns := map[string]bool{
+		"dashboard":                   false,
+		"ephemeraldashboard":          false,
+		"checkrule":                   false,
+		"syntheticcheck":              false,
+		"slo":                         true,
+		"view":                        false,
+		"prometheusrule":              false,
+		"persesdashboard":             false,
+		"spamfilter":                  true,
+		"notificationchannel":         false,
+		"team":                        true,
+		"timeseriesaggregation":       false,
+		"dataset":                     false,
+		"skill":                       false,
+		"awsmetricscrapeconfig":       false,
+		"generativeaievaluation":      true,
+		"signaltometrics":             true,
+		"sampling":                    true,
+		"telemetrytransformationrule": false,
+		"darkplanerepositorysettings": false,
+	}
 	for _, kind := range ValidKinds {
-		if kinds[NormalizeKind(kind)].idOnlyDelete != nil {
-			warningKinds = append(warningKinds, kind)
+		want, decided := warns[kind]
+		if !assert.Truef(t, decided, "kind %q: add it to this map with whether it warns", kind) {
+			continue
+		}
+		assert.Equalf(t, want, kinds[kind].idOnlyDelete != nil, "kind %q", kind)
+		if want {
 			assert.NotEmptyf(t, IDOnlyDeleteWarning(kind, `"name" (id)`), "kind %q", kind)
 		}
 	}
-	assert.ElementsMatch(t, []string{"slo", "spamfilter", "team", "generativeaievaluation", "signaltometrics", "sampling"}, warningKinds)
 }
 
 func TestIdentifiedByIDOnly(t *testing.T) {

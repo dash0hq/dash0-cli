@@ -312,22 +312,23 @@ type routedParser func(raw []byte, dataset *string) (identity Identity, name str
 // routedParsers holds every kind RouteDocument serves. A kind not in it is not
 // routed yet.
 var routedParsers = map[string]routedParser{
-	"dashboard":              parseRoutedDashboard,
-	"ephemeraldashboard":     parseRoutedDashboard,
-	"persesdashboard":        parseRoutedDashboard,
-	"team":                   parseRoutedTeam,
-	"notificationchannel":    parseRoutedNotificationChannel,
-	"timeseriesaggregation":  parseRoutedTimeSeriesAggregation,
-	"spamfilter":             parseRoutedSpamFilter,
-	"slo":                    parseRoutedSLO,
-	"generativeaievaluation": parseRoutedGenerativeAiEvaluation,
-	"signaltometrics":        parseRoutedSignalToMetricsRule,
-	"sampling":               parseRoutedSamplingRule,
-	"skill":                  parseRoutedCustomSkill,
-	"view":                   parseRoutedView,
-	"syntheticcheck":         parseRoutedSyntheticCheck,
-	"checkrule":              parseRoutedCheckRule,
-	"prometheusrule":         parseRoutedPrometheusRule,
+	"dashboard":                   parseRoutedDashboard,
+	"ephemeraldashboard":          parseRoutedDashboard,
+	"persesdashboard":             parseRoutedDashboard,
+	"team":                        parseRoutedTeam,
+	"notificationchannel":         parseRoutedNotificationChannel,
+	"timeseriesaggregation":       parseRoutedTimeSeriesAggregation,
+	"spamfilter":                  parseRoutedSpamFilter,
+	"slo":                         parseRoutedSLO,
+	"generativeaievaluation":      parseRoutedGenerativeAiEvaluation,
+	"signaltometrics":             parseRoutedSignalToMetricsRule,
+	"sampling":                    parseRoutedSamplingRule,
+	"telemetrytransformationrule": parseRoutedTelemetryTransformationRule,
+	"skill":                       parseRoutedCustomSkill,
+	"view":                        parseRoutedView,
+	"syntheticcheck":              parseRoutedSyntheticCheck,
+	"checkrule":                   parseRoutedCheckRule,
+	"prometheusrule":              parseRoutedPrometheusRule,
 }
 
 // IsRoutedKind reports whether RouteDocument serves kind.
@@ -429,6 +430,14 @@ func parseRoutedSamplingRule(raw []byte, dataset *string) (Identity, string, err
 		return Identity{}, "", err
 	}
 	return SamplingRuleIdentity(&rule, dataset), rule.Metadata.Name, nil
+}
+
+func parseRoutedTelemetryTransformationRule(raw []byte, dataset *string) (Identity, string, error) {
+	rule, err := ParseTelemetryTransformationRule(raw)
+	if err != nil {
+		return Identity{}, "", err
+	}
+	return TelemetryTransformationRuleIdentity(rule, dataset), rule.Metadata.Name, nil
 }
 
 func parseRoutedCustomSkill(raw []byte, _ *string) (Identity, string, error) {

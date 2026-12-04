@@ -354,6 +354,39 @@ func previewGenerativeAiEvaluation(ctx context.Context, apiClient dash0api.Clien
 	return []PlannedAsset{{DisplayKind: "Dash0GenerativeAiEvaluation", Name: name, Plan: plan, ReadDenied: denied}}, nil
 }
 
+func previewTelemetryTransformationRule(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error) {
+	rule, err := ParseTelemetryTransformationRule(doc.Raw)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := PlanTelemetryTransformationRule(ctx, apiClient, rule, dataset)
+	denied, err := readError(err, inNewDataset)
+	if err != nil {
+		return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "telemetry transformation rule", AssetName: dash0api.GetTelemetryTransformationRuleName(rule)})
+	}
+	return []PlannedAsset{{DisplayKind: "Dash0TelemetryTransformationRule", Name: dash0api.GetTelemetryTransformationRuleName(rule), Plan: plan, ReadDenied: denied}}, nil
+}
+
+func previewDarkplaneRepositorySettings(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string, _ bool) ([]PlannedAsset, error) {
+	settings, _, err := ParseDarkplaneRepositorySettings(doc.Raw)
+	if err != nil {
+		return nil, err
+	}
+	ref, ok := DarkplaneRepositorySettingsTarget(settings)
+	if !ok {
+		return nil, ErrDarkplaneRepositorySettingsMissingTarget
+	}
+	plan, err := PlanDarkplaneRepositorySettings(ctx, apiClient, doc.Raw, settings, ref)
+	if err != nil {
+		return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "repository", AssetID: ref.String()})
+	}
+	name := settings.Metadata.Name
+	if before, ok := plan.Before.(*dash0api.RepositorySettingsDefinition); ok {
+		name = before.Metadata.Name
+	}
+	return []PlannedAsset{{DisplayKind: DarkplaneRepositorySettingsKind, Name: name, Plan: plan}}, nil
+}
+
 // readError drops the 403 of a read in a dataset this run creates, and
 // reports that it did.
 func readError(err error, inNewDataset bool) (bool, error) {

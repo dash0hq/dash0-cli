@@ -13,12 +13,12 @@ Each category has distinct patterns for flags, output, and behavior.
 |----------|----------|-----------------|
 | [Authentication](#authentication) | `login`, `logout` | Browser-based OAuth 2.0 + PKCE; per-profile |
 | [Configuration](#configuration) | `config profiles`, `config show` | Profile management, no API calls |
-| [Asset CRUD](#asset-crud-commands) | `dashboards`, `views`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `apply`, `diff` | File-based input, `--dry-run`, five standard subcommands |
+| [Asset CRUD](#asset-crud-commands) | `dashboards`, `views`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, `apply`, `diff` | File-based input, `--dry-run`, five standard subcommands |
 | [Query](#query-commands) | `logs query`, `spans query`, `traces get`, `metrics instant`, `failed-checks query` | Time range, filters |
 | [Send](#send-commands) | `logs send`, `spans send`, `debuginfo upload` | `logs send` and `spans send` are OTLP-based, with repeatable attribute flags; `debuginfo upload` is experimental and uploads to the Dash0 debuginfo gRPC service |
 | [Daemon](#daemon-commands) | `otlp proxy` | Long-running, signal-driven shutdown, experimental |
 | [Interactive](#interactive-commands) | `k8s pods watch`, `k8s deployments watch`, `k8s statefulsets watch`, `k8s daemonsets watch`, `k8s replicasets watch`, `k8s jobs watch`, `k8s cronjobs watch` | Full-screen terminal page, refreshes on a timer, experimental |
-| [Organizational](#organizational-commands) | `teams`, `members`, `notification-channels`, `datasets`, `auth-tokens`, `agent0 skills`, `aws-metric-scrape-configs` | Flag-based input, no dataset, experimental |
+| [Organizational](#organizational-commands) | `teams`, `members`, `notification-channels`, `datasets`, `auth-tokens`, `agent0 skills`, `automerge settings`, `aws-metric-scrape-configs` | Flag-based input, no dataset, experimental |
 | [Raw HTTP](#raw-http-command) | `api` | Passthrough to any Dash0 API endpoint, experimental |
 | [Agent tooling](#agent-tooling-commands) | `skill install`, `skill show` | No API calls; local filesystem only; not gated by `--experimental`; no `-o`/JSON output — content is always plain markdown |
 
@@ -527,9 +527,10 @@ Profile:    prod    (from DASH0_PROFILE environment variable)
 Asset CRUD commands create, list, get, update, and delete Dash0 assets.
 Dash0 calls dashboards, views, synthetic checks, and check rules "assets" (not "resources", which is an overloaded term in OpenTelemetry).
 
-All fourteen of these command groups (`dashboards`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `views`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, and the organization-level `teams` and `datasets`) share the same CRUD subcommands.
-Eleven of them are dataset-scoped assets; `notification-channels`, `teams`, and `datasets` are organization-level (no `--dataset`) but share the same subcommand shape.
+All fifteen of these command groups (`dashboards`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `views`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, and the organization-level `teams` and `datasets`) share the same CRUD subcommands.
+Twelve of them are dataset-scoped assets; `notification-channels`, `teams`, and `datasets` are organization-level (no `--dataset`) but share the same subcommand shape.
 The examples below use `dashboards`, but the same patterns apply to every command group.
+Telemetry transformation rules have different create, replacement, and export semantics, described in [Telemetry transformation rules](#telemetry-transformation-rules).
 
 ### `list`
 
@@ -565,6 +566,8 @@ Production Overview   a1b2c3d4-5678-90ab-cdef-1234567890ab  default   dash0-cli_
 
 Use `-o json` or `-o yaml` to get the full asset definitions, suitable for backup or re-applying with `apply -f -`.
 The YAML output is a multi-document stream (documents separated by `---`) so it can be piped directly to `dash0 apply -f -`.
+This is not a complete backup for telemetry transformation rules: their list endpoint omits stored `spec.examples` in every output format.
+Fetch each rule with `telemetry-transformation-rules get <origin-or-id> -o yaml` to include examples; reapplying a list export removes those examples.
 Use `-o csv` for a pipe-friendly, machine-readable format with the same columns as `wide`:
 
 ```bash
@@ -791,7 +794,7 @@ For `dashboards`, `check-rules`, `views`, `spam-filters`, `time-series-aggregati
 For `datasets`, a mistyped slug prints `Dataset "<typo>" deleted`, and no dataset is deleted.
 The CLI does not preflight with a GET to close that gap, because one command that did would be the only one to error on a missing asset.
 
-The idempotent behavior applies uniformly to every `delete` subcommand (`dashboards`, `check-rules`, `synthetic-checks`, `views`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `teams`, `datasets`) as well as the `remove`-shaped variants (`members remove`, `teams remove-members`).
+The idempotent behavior applies uniformly to every `delete` subcommand (`dashboards`, `check-rules`, `synthetic-checks`, `views`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, `teams`, `datasets`) as well as the `remove`-shaped variants (`members remove`, `teams remove-members`).
 In the multi-target `remove` variants the check runs per member, so one concurrently-removed member does not fail the whole `--force` call — the loop keeps going.
 See also the [Non-interactive deletion (for automation)](#non-interactive-deletion-for-automation) workflow.
 
@@ -813,7 +816,9 @@ Aliases: `remove`
 | Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
 | Signal-to-metrics rules | `dash0 signal-to-metrics-rules <subcommand>` (alias `s2m`) | Dataset-scoped. `kind: Dash0SignalToMetrics`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Also has `test`, which counts the signals a rule matches without creating it; see [Signal-to-metrics rules](#signal-to-metrics-rules) |
 | Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
+| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
 | Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
+| AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. `apply` accepts `DarkplaneRepositorySettings` documents, and `apply --since` resets the settings of a removed document to the defaults |
 | AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
 | Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
 | Teams | `dash0 --experimental teams <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` accepts `-f <file>` for a declarative `TeamDefinitionV1Alpha1` document, or a positional `<name>` for the imperative form. `spec.members` and `--member` accept either an email address or an internal member id; the server resolves emails. |
@@ -825,7 +830,7 @@ When the identifier is present, both `create` and `apply` perform an **upsert** 
 
 #### Routing rule
 
-Every kind follows one routing rule in `create` and `apply`: dashboards, ephemeral dashboards, PersesDashboards, check rules, PrometheusRules (alerting and recording rules), synthetic checks, views, spam filters, time series aggregations, notification channels, teams, SLOs, evals, signal-to-metrics rules, sampling rules, Agent0 skills, and datasets.
+Every kind follows one routing rule in `create` and `apply`: dashboards, ephemeral dashboards, PersesDashboards, check rules, PrometheusRules (alerting and recording rules), synthetic checks, views, spam filters, time series aggregations, notification channels, teams, SLOs, evals, signal-to-metrics rules, sampling rules, telemetry transformation rules, Agent0 skills, and datasets.
 AWS metric scrape configs have their own rule, described below.
 
 1. When the document has a `dash0.com/id`, the CLI reads the asset by that id, and updates it at the id when it exists.
@@ -918,10 +923,12 @@ The identifier field location varies by asset kind:
 | `Dash0NotificationChannel` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule) |
 | `Dash0Dataset` | `spec.slug`, or `metadata.labels["dash0.com/id"]` when `spec.slug` is absent (the dataset slug) | Organization-level. Follows the [routing rule](#routing-rule), with the slug as the id. The slug is required and cannot change after creation, so a document whose `dash0.com/origin` belongs to a dataset with another slug fails. Without `dash0.com/origin`, the inferred origin hashes the slug. `create` and `apply` create a dataset for a slug that does not exist yet, so a mistyped slug creates a new dataset; `datasets update` fails with "not found" instead. |
 | `Dash0AwsMetricScrapeConfig` | `metadata.labels["dash0.com/id"]` (the AWS integration's id) | Organization-level. Does not follow the [routing rule](#routing-rule): every AWS integration has exactly one scrape config, so the integration id is required, and an unknown integration fails. `apply` always replaces the whole config (PUT). The first config of an integration sends `dash0.com/origin`, or the origin inferred from the integration id; later writes do not |
+| `DarkplaneRepositorySettings` | `metadata.labels["dash0.com/id"]` (the repository id), then `metadata.name` (the `owner/repo` slug) | Organization-level AutoMerge settings of a repository. Does not follow the [routing rule](#routing-rule): every repository AutoMerge observes has exactly one settings document and no origin, so an unknown repository fails. `apply` always replaces the whole spec (PUT) |
 | `Dash0Skill` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level Agent0 custom skill. Follows the [routing rule](#routing-rule). The inferred origin comes from the skill name in the `SKILL.md` frontmatter, not from `metadata.name`. Use a `dash0-cli_` prefix in an explicit origin so Dash0 shows the skill as managed by the CLI. The skill name is unique per organization, so a skill that an earlier CLI version created by POST, at a server-assigned origin, makes the next apply fail with a name collision. Delete that skill, or set its origin in the document, to manage it with `apply` |
 | `Dash0Team` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule). An exported SSO/SCIM team keeps its `dash0.com/id`, so it updates at the id even though the teams endpoint cannot resolve its `saml://...` origin. `spec.members` accepts email addresses or internal member ids interchangeably |
+| `Dash0TelemetryTransformationRule` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the [routing rule](#routing-rule). IDs are server-assigned, so a hand-written document pins `dash0.com/origin` or relies on the inferred one. A PUT to the origin of a deleted rule restores it. The body never carries the origin or the id, because the path carries them |
 
-The `dash0.com/id` label is the user-defined external identifier and is distinct from `dash0.com/origin`, which records the system of record (`dash0-cli`, `terraform`, `ui`, `operator`).
+The `dash0.com/id` label identifies an asset and is distinct from `dash0.com/origin`, which records the system of record (`dash0-cli`, `terraform`, `ui`, `operator`) and is the external identifier for some kinds.
 Which of the two is the upsert key depends on the asset kind, and the split is not an exception list — it follows the shape of the underlying API.
 
 For the kinds that follow the [routing rule](#routing-rule), `dash0.com/origin` is the key a create writes by, in the request path (for example `PUT /api/slos/{origin}`).
@@ -931,6 +938,7 @@ The kinds that follow the [routing rule](#routing-rule) read `dash0.com/id` firs
 The deprecated `metadata.dash0Extensions.origin` field is never used as a key.
 
 When `list -o yaml` or `get -o yaml` exports an existing asset, the server-assigned ID is rendered into the correct field, so the export-edit-reapply workflow round-trips through the identifier automatically.
+For telemetry transformation rules, use `get`, not `list`, to preserve stored examples in this workflow.
 
 #### Multi-alert PrometheusRule CRDs
 
@@ -1118,10 +1126,103 @@ name: Alerting - Checkout request rate
 The setting only has an effect when the expression has a comparison at the top level, like the expressions above.
 Do not set it on a query that only returns series while something is wrong, for example one that filters for failed requests: such a query returns no data whenever nothing fails, and the rule would report that as a failure.
 
+### `telemetry-transformation-rules`
+
+`telemetry-transformation-rules` manages dataset-scoped rules with no short top-level alias.
+Preview and policy commands are out of scope.
+
+The command uses the shared asset flags: `--dataset`, `--api-url`, `--auth-token`, and `-o`/`--output`, plus the operation-specific flags below.
+Dataset resolution follows the common flag, environment, and profile precedence.
+Human output defaults to `table`; agent mode defaults to `json`.
+
+| Subcommand | Alias | Syntax |
+|------------|-------|--------|
+| `list` | `ls` | `dash0 telemetry-transformation-rules list` |
+| `get` | | `dash0 telemetry-transformation-rules get <origin-or-id>` |
+| `create` | `add` | `dash0 telemetry-transformation-rules create -f <file>` |
+| `update` | | `dash0 telemetry-transformation-rules update [origin-or-id] -f <file>` |
+| `delete` | `remove` | `dash0 telemetry-transformation-rules delete <origin-or-id>` |
+
+| Flag | Short | Applies to | Description |
+|------|-------|------------|-------------|
+| `--output` | `-o` | All subcommands | Shared output flag; default `table`, or `json` in agent mode; list formats below |
+| `--limit` | `-l` | `list` | Maximum number of results, default 50 |
+| `--all` | `-a` | `list` | Return all results, ignoring the limit |
+| `--skip-header` | | `list` | Omit the header from `table`, `wide`, and `csv` |
+| `--file` | `-f` | `create`, `update` | Required YAML/JSON input path, or `-` for stdin |
+| `--dry-run` | | `create`, `update` | Validate or show a replacement diff without writing |
+| `--force` | | `delete` | Skip confirmation; tolerate a not-found response |
+
+`list` supports `table`, `wide`, `csv`, `json`, and `yaml`.
+Table output has `NAME`, `ID`, `SIGNAL`, and `ENABLED` columns; `wide` and CSV add `DATASET` and `ORIGIN`.
+It deliberately omits stored `spec.examples`, including in JSON and YAML, so it is not a safe complete backup.
+Single-rule `get -o yaml` or `get -o json` returns the full rule with its examples.
+Do not feed a list export into a replacement unless deleting all stored examples is intentional.
+
+Export one complete rule, including its examples:
+
+```bash
+dash0 telemetry-transformation-rules get dash0-cli_synthetic-log-normalization --dataset default -o yaml > transformation-rule.yaml
+```
+
+`create` follows the [routing rule](#routing-rule), as `apply` does: it updates the rule at `dash0.com/id` when that exists, and otherwise writes by `dash0.com/origin` or the inferred origin.
+So a second `create` of the same file updates the rule instead of creating a duplicate.
+A rule is never created by POST.
+A create at the origin of a deleted rule restores it with its id.
+Use `-f -` for stdin; `--dry-run` validates without writing.
+
+```bash
+dash0 telemetry-transformation-rules create -f transformation-rule.yaml --dry-run
+```
+
+`update` replaces an existing rule, not a patch and not a create.
+If the positional argument is absent, the target is the file's `dash0.com/id`, or its `dash0.com/origin` when the id is not found, as for `apply`.
+The CLI rejects path/body identifier mismatches rather than writing to a different rule.
+It GETs the full rule before replacement PUT; an unknown rule returns 404 and never falls back to create.
+GET does not return deleted rules, so use `create` or `apply`, not `update`, to restore a deleted rule.
+
+```bash
+dash0 telemetry-transformation-rules update -f transformation-rule.yaml
+```
+
+Replacement PUT preserves an explicitly supplied `metadata.annotations["dash0.com/updated-at"]` concurrency token.
+If the file omits it, the CLI uses the token from the full-rule preflight GET.
+A stale explicit token remains stale and the API rejects it with `superseded_version`; the CLI does not silently overwrite it with a fresh one.
+Omitting `spec.examples` removes stored examples, because PUT replaces the whole rule.
+
+Delete by origin or ID, using `--force` to skip confirmation:
+
+```bash
+dash0 telemetry-transformation-rules delete dash0-cli_synthetic-log-normalization --force
+```
+
+The document kind is `Dash0TelemetryTransformationRule`.
+The current model has no `apiVersion` field; do not add one or require it.
+Use `spec.transformations`, an ordered list of objects with `name` and `statements`, not the obsolete flat `spec.statements` field.
+Transformations and their statements run in their listed order.
+
+`spec.priority` accepts only `0`, `100`, `200`, `300`, or `400`, defaults to `200`, and runs lower values first.
+Rules with the same priority sort by `metadata.name`, then creation time, then ID.
+`spec.conditions` is a list of OTTL conditions combined with OR that gates all transformations of the rule.
+The required fields are `kind`, `metadata.name`, `spec.enabled`, `spec.signal`, `spec.context`, and a non-empty `spec.transformations` list.
+Every transformation requires a `name` and `statements`.
+
+| `spec.signal` | Valid `spec.context` values |
+|---------------|-----------------------------|
+| `logs` | `resource`, `scope`, `log` |
+| `traces` | `resource`, `scope`, `span`, `spanevent` |
+| `metrics` | `resource`, `scope`, `metric`, `datapoint` |
+| `profiles` | `resource`, `scope`, `profile` |
+
+Each `spec.examples` entry has a `name` and an `otlp` object containing an OTLP/JSON export request for the rule's signal.
+These objects can contain arbitrary nested OTLP objects and arrays, including resource and scope data.
+There may be at most 10 examples, each at most 64 KiB of compact JSON, with at least 1 telemetry item.
+Examples are stored configuration, not telemetry subject to telemetry retention; use synthetic data without secrets or personal information.
+
 ### `apply`
 
 Apply asset definitions from a file, directory, or stdin.
-If an asset already exists (matched by ID), it is updated; otherwise it is created.
+If an asset already exists, matched by its kind-specific origin or ID, it is updated; otherwise it is created where that kind supports creation.
 
 ```bash
 dash0 apply -f <file|directory> [--dry-run] [--since <ref> [--force] [--accept-non-ancestor-ref]]
@@ -1145,7 +1246,7 @@ Hidden files and directories (starting with `.`) are skipped, except for the dir
 All documents are validated before any are applied.
 If any document fails validation, no changes are made.
 
-Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0GenerativeAiEvaluation`.
+Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0GenerativeAiEvaluation`, `DarkplaneRepositorySettings`.
 `Dash0AuthToken` is not supported yet and fails validation: the API returns a new token's secret only once, and `apply` has no safe place to deliver it.
 Use [`auth-tokens create`](#auth-tokens-create-experimental) instead.
 A single file may contain multiple documents separated by `---`.
@@ -1238,6 +1339,17 @@ Origins and IDs are unique per organization while each rule belongs to one datas
 The GET honors `--dataset`, so a rule stored in another dataset fails it with an error that names the cause, before anything is written, and `diff` reports the same error.
 Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see [Sampling rules](#sampling-rules).
 
+`Dash0TelemetryTransformationRule` documents use the dataset-scoped telemetry transformation rules endpoint.
+They follow the [routing rule](#routing-rule), and support multi-document files, `--dry-run`, and `--since`.
+An update sends the stored `metadata.annotations["dash0.com/updated-at"]` and ignores the file's, so a file exported with `get` can be applied again after the rule changed.
+Use `update -f` with an explicit token to fail with `superseded_version` when the rule changed since the export.
+A create never sends `dash0.com/updated-at`.
+The GET does not return deleted rules or rules in another dataset, so both are written as a create: the PUT restores a deleted rule at its origin, and fails with a conflict for an origin that belongs to another dataset.
+
+Every replacement includes exactly the document's examples; missing `spec.examples` removes stored examples.
+Use single-rule `get` exports when examples must survive, not `list` exports.
+The [rule document format](#telemetry-transformation-rules) uses ordered named transformations and has no `apiVersion` field.
+
 `Dash0AwsMetricScrapeConfig` documents replace the CloudWatch metric scrape config of the AWS integration named by `metadata.labels["dash0.com/id"]`.
 They are organization-level: the integration decides the dataset, and `--dataset` is not sent.
 These checks run during the validation phase, before any document in the run is applied:
@@ -1254,6 +1366,21 @@ The first config of an integration sends `dash0.com/origin`, or the origin the C
 Dash0 keeps the origin of the first writer until the config is cleared, and ignores it on later writes, so an update never sends it.
 A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
 `apply` prints `created` when the integration had no config before, and a diff otherwise.
+
+`DarkplaneRepositorySettings` documents replace the AutoMerge settings of a repository, as [`automerge settings update`](#automerge-settings-update-experimental) does.
+The repository is the one in `metadata.labels["dash0.com/id"]`, or else the `owner/repo` slug in `metadata.name`.
+They are organization-level, so `--dataset` is not sent, and `apply` accepts them without `--experimental`.
+These checks run during the validation phase, before any document in the run is applied:
+
+- A document with neither `dash0.com/id` nor `metadata.name` fails, because it names no repository.
+- A missing `botMode`, `triggerMode`, `waitForChecks`, `softThreshold`, or `softRiskCriteria` fails, because the write replaces the whole spec.
+- An unknown field under `spec` fails, so a misspelled key is not silently dropped.
+- A label or annotation that the API ignores prints a warning.
+
+A repository that AutoMerge does not observe fails, because the CLI cannot add one.
+A document without `spec.pathRules` fails when the repository has `protected` path rules, since the write would remove them; set `pathRules: []` to remove every path rule on purpose.
+An exported `dash0.com/version` label makes the write fail when someone changed the settings since that version.
+`apply` prints a diff of the spec, or `no changes`.
 
 > [!NOTE]
 > The `-f` flag accepts a single path.
@@ -1429,6 +1556,10 @@ A dataset that is already gone counts as deleted, and a removed dataset document
 
 A `Dash0AwsMetricScrapeConfig` document removed since `<ref>` clears the integration's scrape config, with the same API call as `aws-metric-scrape-configs delete`.
 Dash0 stops scraping CloudWatch metrics for that integration, and the integration itself is kept.
+
+A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.
+The repository and its earlier settings versions are kept.
+`--since` finds the document by its `dash0.com/id` label, or by its `metadata.name` slug when it has no label, and matches slugs case-insensitively. A file that only switches between the slug and the id label, or only changes the case of the slug, still names the same repository and is not reset. A slug AutoMerge no longer observes counts as already reset.
 
 A removed `Dash0Sampling` document's delete is permanent, and deleting the last enabled rule of a dataset turns sampling off.
 In agent mode, a `--since` run that would delete a sampling rule requires an explicit `--force`, as `sampling-rules delete` does, and otherwise refuses before it applies anything.
@@ -1674,7 +1805,8 @@ spec:
     name: Production Overview
 ```
 
-Pinning `apiVersion` on every user-authored file is a defense against silent migrations: today the server infers the default version when the field is omitted, but the same document with an explicit `apiVersion` will keep the same shape when a future default changes.
+For models that define `apiVersion`, pinning it on user-authored files is a defense against silent migrations: today the server infers the default version when the field is omitted, but the same document with an explicit `apiVersion` will keep the same shape when a future default changes.
+`Dash0TelemetryTransformationRule` has no `apiVersion` field in the current model.
 
 The user-defined identifier lives in `metadata.labels["dash0.com/origin"]`; files that set `metadata.dash0Extensions.id` instead keep working (see [asset identifiers](#asset-identifiers-and-idempotent-upsert)).
 `metadata.name` is the CRD-style metadata name and is independent of `spec.display.name`, which is the title shown in the UI.
@@ -1910,6 +2042,15 @@ spec:
     - role: basic_member
       actions:
         - dataset:read
+    - teamId: <team-id>
+      actions:
+        - dataset:read
+        - dataset:write
+    - userId: <user-id>
+      actions:
+        - dataset:read
+        - dataset:write
+        - dataset:delete
 ```
 
 `apiVersion` is required, and `dash0.com/v1alpha1` is the only supported value.
@@ -1922,6 +2063,19 @@ A retention class is the total number of days: `30d`, `60d`, `90d`, `120d`, `210
 `spec.privacy` sets IP address storage, geolocation storage, and redaction.
 `spec.processing` sets span-event conversion, semantic convention upgrades, and darkplane opt-ins.
 A dataset document has no telemetry filters; spam filters own them.
+
+`spec.permissions` grants access to a role, a team (`teamId`), or a user (`userId`).
+Each grant's `actions` can name one of the three permission levels of the Dash0 UI:
+
+| Level | `actions` |
+|-------|-----------|
+| View | `[dataset:read]` |
+| Edit | `[dataset:read, dataset:write]` |
+| Maintain | `[dataset:read, dataset:write, dataset:delete]` |
+
+Dash0 stores a level as the full list of actions it grants, and `get -o yaml` shows that list.
+`apply`, `diff`, and `datasets update` compare a level with the list it stands for, so applying the same document again reports no changes.
+Any other list of granular actions still works, and is stored and compared as written.
 
 Agent0 skill (organization-level, no `--dataset`, requires `--experimental` for the `agent0 skills` commands):
 
@@ -1974,7 +2128,7 @@ spec:
     description: Judges whether the answer addresses the question.
   enabled: true
   judge:
-    model: standard
+    model: light
     output:
       kind: boolean
     systemPrompt: You judge whether an answer is relevant to the question.
@@ -2108,6 +2262,70 @@ spec:
 `spec.rateLimit.rate` caps the traces per minute that the rule keeps; a rule with only `probabilistic` conditions cannot set one.
 See [Sampling rules](#sampling-rules) before you enable the first rule of a dataset.
 
+Telemetry transformation rule (dataset-scoped, disabled synthetic logs example):
+
+```yaml
+kind: Dash0TelemetryTransformationRule
+metadata:
+  name: synthetic-log-normalization
+  labels:
+    dash0.com/origin: dash0-cli_synthetic-log-normalization
+spec:
+  enabled: false
+  display:
+    name: Synthetic log normalization
+  priority: 200
+  signal: logs
+  context: log
+  conditions:
+    - 'resource.attributes["service.name"] == "synthetic-transform-demo"'
+  transformations:
+    - name: Normalize body
+      statements:
+        - 'set(body, "Synthetic log normalized")'
+    - name: Normalize severity
+      statements:
+        - 'set(severity_text, "INFO")'
+        - 'set(severity_number, 9)'
+  examples:
+    - name: Nested synthetic log
+      otlp:
+        resourceLogs:
+          - resource:
+              attributes:
+                - key: service.name
+                  value:
+                    stringValue: synthetic-transform-demo
+            scopeLogs:
+              - scope:
+                  name: synthetic-example
+                logRecords:
+                  - severityNumber: 9
+                    body:
+                      kvlistValue:
+                        values:
+                          - key: message
+                            value:
+                              stringValue: Synthetic log
+                          - key: details
+                            value:
+                              kvlistValue:
+                                values:
+                                  - key: attempt
+                                    value:
+                                      intValue: "1"
+                                  - key: flags
+                                    value:
+                                      arrayValue:
+                                        values:
+                                          - boolValue: true
+```
+
+This rule stays disabled until `spec.enabled` is explicitly set to `true`.
+The fixed origin makes `create` and `apply` update the same rule on every run.
+Export with `get` to keep the nested example; a replacement without `spec.examples` deletes it.
+See [Telemetry transformation rules](#telemetry-transformation-rules) for signal/context combinations, priorities, conditions, and concurrency tokens.
+
 AWS metric scrape config (organization-level, no `--dataset`, requires `--experimental` for the `aws-metric-scrape-configs` commands):
 
 ```yaml
@@ -2229,6 +2447,7 @@ That CRD is not released yet ([dash0hq/dash0-operator#1247](https://github.com/d
 ### Eval documents (experimental)
 
 An eval (generative AI evaluation) uses a judge model to score a sample of the generative AI spans in a dataset.
+The `standard` judge model is deprecated; use `light` for new evals.
 `dash0 --experimental evals` manages evals with the five standard subcommands, and `apply` accepts `kind: Dash0GenerativeAiEvaluation` (see the [YAML example](#asset-yaml-formats)).
 The command is also available under the alias `generative-ai-evaluations`.
 
@@ -4599,6 +4818,101 @@ Auth token "<id>" deleted
 
 Aliases: `remove`
 
+### `automerge settings get` (experimental)
+
+Show the AutoMerge settings of a repository: the bot mode, the trigger, the scoring criteria and their thresholds, the path rules, and the reviewer.
+
+```bash
+dash0 -X automerge settings get <owner/repo | repository-id> [-o <format>]
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-o` | `table` | Output format: `table`, `json`, or `yaml` |
+
+The repository is named by its `owner/repo` slug, matched case-insensitively, or by the id in its `dash0.com/id` label.
+A repository that was never configured shows the defaults instead of an error.
+A slug AutoMerge does not observe fails with `repository "<owner/repo>" not found`.
+
+```bash
+$ dash0 -X automerge settings get acme/api
+Repository: acme/api
+Repository ID: 0b7f1c2e-4a5d-4e8f-9c61-2d3a4b5c6d7e
+Version: 2
+Bot mode: auto_approve
+Trigger: auto
+Wait for checks: true
+Score threshold: 75
+Criteria (defaults):
+  Blast radius (weight 0.34, no floor)
+  Evidence quality (weight 0.33, no floor)
+  Change footprint (weight 0.33, no floor)
+Path rules: none
+Reviewer: disabled
+Updated: 2026-01-12 10:30:00
+```
+
+`Score threshold` is `spec.softThreshold`, the overall score a pull request needs. Each criterion's `threshold` is its floor and `multiplier` its weight.
+The coloured score bands in the AutoMerge UI are display only and cannot be configured.
+
+Use `-o yaml` to get a definition that `automerge settings update -f` accepts unchanged:
+
+```bash
+dash0 -X automerge settings get acme/api -o yaml > automerge.yaml
+```
+
+### `automerge settings update` (experimental)
+
+Replace the AutoMerge settings of a repository with the settings in a YAML or JSON file.
+The whole spec is replaced, so start from `get -o yaml`: `botMode`, `triggerMode`, `waitForChecks`, `softThreshold`, and `softRiskCriteria` are required, and an unknown field under `spec` is rejected before any API call.
+Changing settings needs an organization admin, or an API token whose actions include `*`.
+
+If the repository argument is omitted, it is taken from the document's `dash0.com/id` label, or else from `metadata.name`.
+When both an argument and the label are given, they must name the same repository.
+
+The exported `metadata.labels["dash0.com/version"]` makes the write conditional: if someone changed the settings since that version, the update fails and asks you to export them again.
+Remove the label to overwrite the settings regardless.
+
+`spec.protectedPaths` is deprecated in favour of `protected` path rules, and is written to mirror the `protected` rules that name no authors.
+A pattern in it that no `protected` rule covers is added as a new `protected` rule, with a warning, so a path is never un-protected by accident.
+To stop protecting a path, remove it from both the rule and `spec.protectedPaths`.
+A file without `spec.pathRules` is rejected when the repository has `protected` rules, since the update would remove them; set `pathRules: []` to remove every path rule on purpose.
+
+The output is a unified diff of the spec before and after.
+[`apply`](#apply) accepts the same file, so the settings can live in git next to other assets.
+
+```bash
+dash0 -X automerge settings update [owner/repo | repository-id] -f <file> [--dry-run]
+```
+
+| Flag | Description |
+|------|-------------|
+| `-f` | Path to YAML or JSON definition file (use `-` for stdin) |
+| `--dry-run` | Show the diff without applying it |
+
+Raise the score a pull request needs from 75 to 80:
+
+```bash
+$ dash0 -X automerge settings update -f automerge.yaml
+--- AutoMerge settings (before)
++++ AutoMerge settings (after)
+@@ -46,6 +46,6 @@
+   tools:
+   - pr_files
+   - git_diff_base
+-softThreshold: 75
++softThreshold: 80
+ triggerMode: auto
+ waitForChecks: true
+AutoMerge settings "acme/api" updated (version 3)
+```
+
+Preview the change without applying it:
+
+```bash
+dash0 -X automerge settings update -f automerge.yaml --dry-run
+```
+
 ### `aws-metric-scrape-configs get` (experimental)
 
 Show the CloudWatch metric scrape config of an AWS integration.
@@ -5242,7 +5556,7 @@ An unknown topic fails with an error listing the valid topic names, so an agent 
 ```bash
 $ dash0 skill show bogus-topic
 Error: unknown skill topic "bogus-topic"
-Hint: valid topics are: agent0, apply, api, auth-tokens, aws-metric-scrape-configs, check-rules, config, dashboards, datasets, debuginfo, diff, evals, failed-checks, k8s, login, logs, members, metrics, notification-channels, otlp, recording-rules, sampling-rules, signal-to-metrics-rules, slos, spam-filters, spans, synthetic-checks, teams, time-series-aggregations, traces, views
+Hint: valid topics are: agent0, apply, api, auth-tokens, automerge, aws-metric-scrape-configs, check-rules, config, dashboards, datasets, debuginfo, diff, evals, failed-checks, k8s, login, logs, members, metrics, notification-channels, otlp, recording-rules, sampling-rules, signal-to-metrics-rules, slos, spam-filters, spans, synthetic-checks, teams, telemetry-transformation-rules, time-series-aggregations, traces, views
 ```
 
 ## Common workflows for AI agents
@@ -5289,6 +5603,8 @@ dash0 apply -f dashboard.yaml
 ### Bulk export all assets of one type
 
 The YAML output contains full asset definitions as a multi-document stream, ready to be re-applied.
+Telemetry transformation rules are an exception: `list` omits stored examples and is not a complete backup.
+Use `telemetry-transformation-rules get <origin-or-id> -o yaml` for each rule; reapplying a list export removes its examples.
 
 Export all dashboards to a file:
 

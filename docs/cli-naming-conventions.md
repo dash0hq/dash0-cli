@@ -5,12 +5,13 @@ The reason for this is that the word "resource" is overloaded in OpenTelemetry, 
 Use the word "asset" consistently where appropriate.
 
 ## Top-level Asset Commands
-- Use **plural form**: `dashboards`, `views`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `teams`, `datasets`, `auth-tokens`, `aws-metric-scrape-configs`
-- Use **kebab-case** for multi-word names: `check-rules`, `synthetic-checks`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `auth-tokens`, `aws-metric-scrape-configs`
+- Use **plural form**: `dashboards`, `views`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, `teams`, `datasets`, `auth-tokens`, `aws-metric-scrape-configs`
+- Use **kebab-case** for multi-word names: `check-rules`, `synthetic-checks`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, `auth-tokens`, `aws-metric-scrape-configs`
 - Group related functionality: `config profiles` for profile management, `agent0 skills` for the custom skills of Agent0, `k8s pods`, `k8s deployments`, and the other kinds for Kubernetes workloads
+- `telemetry-transformation-rules` has no short top-level alias; use the full plural command name.
 
 ## Standard CRUD Subcommands for Assets
-All asset commands (`dashboards`, `check-rules`, `views`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`), along with the organization-level `teams`, `datasets`, `auth-tokens`, and `agent0 skills` commands, use these subcommands:
+All asset commands (`dashboards`, `check-rules`, `views`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`), along with the organization-level `teams`, `datasets`, `auth-tokens`, and `agent0 skills` commands, use these subcommands:
 
 | Subcommand | Alias    | Description                          |
 |------------|----------|--------------------------------------|
@@ -19,6 +20,10 @@ All asset commands (`dashboards`, `check-rules`, `views`, `synthetic-checks`, `s
 | `create`   | `add`    | Create a new asset from a file       |
 | `update`   | -        | Update an existing asset from a file |
 | `delete`   | `remove` | Delete an asset by ID                |
+
+For telemetry transformation rules, `get` and `delete` accept an origin or ID, and `update [origin-or-id] -f <file>` reads the body's origin, then ID, when the positional argument is absent.
+`create` and `apply` follow the routing rule and write by PUT, so a second `create` of the same file updates the rule instead of failing; `update` requires an existing rule and never creates one.
+The kind is `Dash0TelemetryTransformationRule`, with no `apiVersion` field in the current model.
 
 ### Idempotent `delete --force`
 Every `delete` subcommand — including `remove`-shaped variants like `members remove` and `teams remove-members` — must treat a 404 from the server as success when the caller passed `--force`.
@@ -48,6 +53,18 @@ The API has no list endpoint and no create, so `aws-metric-scrape-configs` has o
 
 `update` doubles as create, because a PUT replaces the config whether or not one exists, so there is no `create` alias to keep in sync.
 Success messages say `cleared`, not `deleted`, because the integration survives.
+
+## AutoMerge Settings Subcommands (experimental)
+AutoMerge settings sit under `automerge settings`, named after the product, so that later AutoMerge commands have a parent to join.
+Each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or its id, so there are only two subcommands:
+
+| Subcommand | Alias | Description                                              |
+|------------|-------|----------------------------------------------------------|
+| `get`      | -     | Get the settings of a repository                         |
+| `update`   | -     | Replace the settings of a repository from a file         |
+
+A repository argument with a `/` is a slug; anything else is an id.
+
 ## Signal-to-metrics Rules Subcommands
 `signal-to-metrics-rules` (alias `s2m`) has the standard CRUD subcommands plus one more:
 
@@ -166,8 +183,10 @@ In user-facing output (success messages, dry-run listings, error messages), use 
 | `Dash0TimeSeriesAggregation`| Time series aggregation |
 | `Dash0SignalToMetrics`      | Signal-to-metrics rule |
 | `Dash0Sampling`             | Sampling rule        |
+| `Dash0TelemetryTransformationRule` | Telemetry transformation rule |
 | `Dash0AwsMetricScrapeConfig`| AWS metric scrape config |
 | `Dash0GenerativeAiEvaluation`| Eval |
+| `DarkplaneRepositorySettings`| AutoMerge settings |
 
 For example: `Check rule "High Error Rate" created`, not `CheckRule "High Error Rate" created`.
 

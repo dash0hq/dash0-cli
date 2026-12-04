@@ -60,9 +60,9 @@ func ImportTimeSeriesAggregation(
 // would fail the same way. A 403 is the common case, since every endpoint for
 // this kind needs the admin role.
 func PlanTimeSeriesAggregation(ctx context.Context, apiClient dash0api.Client, aggregation *dash0api.TimeSeriesAggregationDefinition, dataset *string) (ImportPlan, error) {
-	// The strip clears the origin label, so read it first.
 	identity := TimeSeriesAggregationIdentity(aggregation, dataset)
 	dash0api.StripTimeSeriesAggregationServerFields(aggregation)
+	ClearUpdateOrigin(aggregation)
 	get := func(ctx context.Context, key string) (*dash0api.TimeSeriesAggregationDefinition, error) {
 		return apiClient.GetTimeSeriesAggregation(ctx, key, dataset)
 	}

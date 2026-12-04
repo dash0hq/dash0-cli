@@ -1,0 +1,361 @@
+name: Test preview-dashboards action
+
+on:
+  push:
+    branches:
+      - main
+    # Release-only artifacts: no CLI or action code changed, and the release binary
+    # may not be available yet when these commits land.
+    paths-ignore:
+      - 'Formula/**'
+      - 'CHANGELOG.md'
+      - .chloggen/**
+      - flake.nix
+  pull_request:
+    paths-ignore:
+      - 'Formula/**'
+      - 'CHANGELOG.md'
+      - .chloggen/**
+      - flake.nix
+  workflow_dispatch:
+  workflow_call:
+    # Called by fork-pr-live-tests.yml after a maintainer approves a fork pull request.
+    inputs:
+      ref:
+        description: Commit to check out. Empty means the triggering ref.
+        type: string
+        default: ''
+      live-only:
+        description: Run only the jobs that need Dash0 credentials.
+        type: boolean
+        default: false
+    secrets:
+      DASH0_API_URL:
+        required: false
+      DASH0_AUTH_TOKEN:
+        required: false
+      DASH0_DATASET:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test-preview-arguments:
+    name: 'Passes path, ttl, and prefix to dashboards preview and reports its JSON'
+    if: ${{ !inputs.live-only }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Setup Dash0 CLI
+        uses: ./.github/actions/setup
+        with:
+          cache: 'false'
+          api-url: https://api.example.com
+          auth-token: auth_test1234567
+
+      - name: Create a wrapper to capture preview arguments
+        run: |
+          mkdir -p dashboards
+          mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
+          cat > ~/.dash0/bin/dash0 <<'EOF'
+          #!/bin/bash
+          if [[ "$*" == *"dashboards preview"* ]]; then
+            echo "$*" >> /tmp/dash0-captured-preview-args.txt
+            echo '[{"name":"Orders","id":"a","action":"created","url":"https://app.example.com/a"},{"name":"Checkout","id":"b","action":"updated","url":"https://app.example.com/b","current":"https://app.example.com/c"}]'
+            exit 0
+          fi
+          exec ~/.dash0/bin/dash0-real "$@"
+          EOF
+          chmod +x ~/.dash0/bin/dash0
+
+      - name: Preview dashboards
+        id: preview
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+          ttl: 12h
+          prefix: my-prefix
+          comment: 'false'
+
+      - name: Verify arguments and outputs
+        env:
+          PREVIEWS: ${{ steps.preview.outputs.previews }}
+          PREVIEW_COUNT: ${{ steps.preview.outputs.preview-count }}
+        run: |
+          cat /tmp/dash0-captured-preview-args.txt
+          grep -qx -- '--experimental dashboards preview -f dashboards/ --ttl 12h -o json --prefix my-prefix' /tmp/dash0-captured-preview-args.txt
+          [ "$PREVIEW_COUNT" = "2" ] || { echo "Error: expected preview-count 2, got '$PREVIEW_COUNT'"; exit 1; }
+          echo "$PREVIEWS" | jq -e '.[1].current == "https://app.example.com/c"'
+
+  test-comment-posts-new-comment:
+    name: 'Posts one comment with the default prefix on a pull request'
+    if: ${{ !inputs.live-only && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Setup Dash0 CLI
+        uses: ./.github/actions/setup
+        with:
+          cache: 'false'
+          api-url: https://api.example.com
+          auth-token: auth_test1234567
+
+      - name: Create wrappers for dash0 and gh
+        run: |
+          mkdir -p dashboards
+          mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
+          cat > ~/.dash0/bin/dash0 <<'EOF'
+          #!/bin/bash
+          if [[ "$*" == *"dashboards preview"* ]]; then
+            echo "$*" >> /tmp/dash0-captured-preview-args.txt
+            echo '[{"name":"Orders","id":"a","action":"created","url":"https://app.example.com/a"},{"name":"Checkout","id":"b","action":"updated","url":"https://app.example.com/b","current":"https://app.example.com/c"}]'
+            exit 0
+          fi
+          exec ~/.dash0/bin/dash0-real "$@"
+          EOF
+          chmod +x ~/.dash0/bin/dash0
+          # A fake gh on the same PATH entry keeps this job from writing to the real pull request.
+          cat > ~/.dash0/bin/gh <<'EOF'
+          #!/bin/bash
+          printf '%s\n' "$@" >> /tmp/gh-captured-args.txt
+          echo '---' >> /tmp/gh-captured-args.txt
+          if [[ "$*" != *"--method"* ]]; then
+            echo '[{"id":7,"body":"an unrelated comment"}]'
+          fi
+          EOF
+          chmod +x ~/.dash0/bin/gh
+
+      - name: Preview dashboards
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+
+      - name: Verify the default prefix and the new comment
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          cat /tmp/dash0-captured-preview-args.txt /tmp/gh-captured-args.txt
+          grep -q -- "--prefix pr-$PR_NUMBER\$" /tmp/dash0-captured-preview-args.txt
+          grep -qx 'POST' /tmp/gh-captured-args.txt
+          if grep -qx 'PATCH' /tmp/gh-captured-args.txt; then echo 'Error: unexpected PATCH'; exit 1; fi
+          grep -qF "<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-$PR_NUMBER -->" /tmp/gh-captured-args.txt
+          grep -qF "| \`Orders\` | NEW | [Open](https://app.example.com/a) | - |" /tmp/gh-captured-args.txt
+          grep -qF "| \`Checkout\` | UPDATED | [Open](https://app.example.com/b) | [Open](https://app.example.com/c) |" /tmp/gh-captured-args.txt
+
+  test-comment-updates-existing-comment:
+    name: 'Updates the existing comment instead of posting a new one'
+    if: ${{ !inputs.live-only && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Setup Dash0 CLI
+        uses: ./.github/actions/setup
+        with:
+          cache: 'false'
+          api-url: https://api.example.com
+          auth-token: auth_test1234567
+
+      - name: Create wrappers for dash0 and gh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p dashboards
+          mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
+          cat > ~/.dash0/bin/dash0 <<'EOF'
+          #!/bin/bash
+          if [[ "$*" == *"dashboards preview"* ]]; then
+            echo '[{"name":"Orders","id":"a","action":"updated","url":"https://app.example.com/a"}]'
+            exit 0
+          fi
+          exec ~/.dash0/bin/dash0-real "$@"
+          EOF
+          chmod +x ~/.dash0/bin/dash0
+          # Comment 41 has the marker but another author, so the action must not try to edit it.
+          cat > ~/.dash0/bin/gh <<EOF
+          #!/bin/bash
+          printf '%s\n' "\$@" >> /tmp/gh-captured-args.txt
+          echo '---' >> /tmp/gh-captured-args.txt
+          if [[ "\$*" != *"--method"* ]]; then
+            echo '[{"id":7,"user":{"login":"someone"},"body":"an unrelated comment"}]'
+            echo '[{"id":41,"user":{"login":"someone"},"body":"<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-$PR_NUMBER -->"},{"id":42,"user":{"login":"github-actions[bot]"},"body":"<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-$PR_NUMBER -->\\nold"}]'
+          fi
+          EOF
+          chmod +x ~/.dash0/bin/gh
+
+      - name: Preview dashboards
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+
+      - name: Verify the existing comment was updated
+        run: |
+          cat /tmp/gh-captured-args.txt
+          grep -qx 'PATCH' /tmp/gh-captured-args.txt
+          grep -q 'issues/comments/42$' /tmp/gh-captured-args.txt
+          if grep -q 'issues/comments/41$' /tmp/gh-captured-args.txt; then echo 'Error: edited a comment by another author'; exit 1; fi
+          if grep -qx 'POST' /tmp/gh-captured-args.txt; then echo 'Error: unexpected POST'; exit 1; fi
+
+  test-comment-no-dashboards:
+    name: 'Updates the comment when the path has no dashboards left'
+    if: ${{ !inputs.live-only && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Setup Dash0 CLI
+        uses: ./.github/actions/setup
+        with:
+          cache: 'false'
+          api-url: https://api.example.com
+          auth-token: auth_test1234567
+
+      - name: Create wrappers for dash0 and gh
+        run: |
+          mkdir -p dashboards
+          mv ~/.dash0/bin/dash0 ~/.dash0/bin/dash0-real
+          # The CLI fails, as it does for a path with no Dashboard or PersesDashboard.
+          cat > ~/.dash0/bin/dash0 <<'EOF'
+          #!/bin/bash
+          if [[ "$*" == *"dashboards preview"* ]]; then
+            echo 'Error: no Dashboard or PersesDashboard found in dashboards/' >&2
+            exit 1
+          fi
+          exec ~/.dash0/bin/dash0-real "$@"
+          EOF
+          chmod +x ~/.dash0/bin/dash0
+          cat > ~/.dash0/bin/gh <<'EOF'
+          #!/bin/bash
+          printf '%s\n' "$@" >> /tmp/gh-captured-args.txt
+          echo '---' >> /tmp/gh-captured-args.txt
+          if [[ "$*" != *"--method"* ]]; then
+            echo '[{"id":42,"user":{"login":"github-actions[bot]"},"body":"<!-- dash0-preview-dashboards path=dashboards/ dataset=default prefix=pr-test -->\nold"}]'
+          fi
+          EOF
+          chmod +x ~/.dash0/bin/gh
+
+      - name: Preview dashboards
+        id: preview
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+          prefix: pr-test
+
+      - name: Verify the comment says there are no dashboards
+        run: |
+          cat /tmp/gh-captured-args.txt
+          [ "${{ steps.preview.outputs.preview-count }}" = "0" ] || { echo "Error: expected 0 previews"; exit 1; }
+          grep -qx 'PATCH' /tmp/gh-captured-args.txt
+          grep -q 'issues/comments/42$' /tmp/gh-captured-args.txt
+          grep -qF "No dashboards to preview in \`dashboards/\`." /tmp/gh-captured-args.txt
+
+  test-missing-credentials-fails:
+    name: 'Fails without an auth token outside a fork pull request'
+    if: ${{ !inputs.live-only && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Preview dashboards without credentials
+        id: preview
+        continue-on-error: true
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+          cli-version: '1.23.0'
+
+      - name: Verify the action failed
+        run: |
+          [ "${{ steps.preview.outcome }}" = "failure" ] || { echo "Error: expected the action to fail"; exit 1; }
+
+  test-fork-pull-request-skips:
+    name: 'Skips without an auth token on a fork pull request'
+    if: ${{ !inputs.live-only && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Preview dashboards without credentials
+        id: preview
+        uses: ./.github/actions/preview-dashboards
+        with:
+          path: dashboards/
+
+      - name: Verify the action skipped
+        run: |
+          [ -z "${{ steps.preview.outputs.preview-count }}" ] || { echo "Error: expected no previews"; exit 1; }
+
+  test-end-to-end-preview:
+    name: 'End-to-end preview against Dash0'
+    # Every run writes the preview of the same dashboard with the same prefix to the same dataset.
+    concurrency:
+      group: preview-dashboards-e2e-test
+      cancel-in-progress: false
+    # Needs live Dash0 credentials, which fork pull requests do not get. Runs on pull
+    # requests from this repository, on every push to main, and for fork pull requests
+    # after a maintainer approves them (see fork-pr-live-tests.yml).
+    if: github.repository == 'dash0hq/dash0-cli' && github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+
+      - name: Add the e2e dashboard fixture
+        run: |
+          mkdir -p ci-scratch
+          cat > ci-scratch/e2e-dashboard.yaml <<'EOF'
+          apiVersion: dash0.com/v1alpha1
+          kind: Dashboard
+          metadata:
+            name: preview-dashboards-e2e-test
+            labels:
+              dash0.com/origin: preview-dashboards-e2e-test
+          spec:
+            display:
+              name: preview-dashboards e2e test dashboard
+          EOF
+
+      - name: Preview the dashboard
+        id: preview
+        uses: ./.github/actions/preview-dashboards
+        with:
+          api-url: ${{ secrets.DASH0_API_URL }}
+          auth-token: ${{ secrets.DASH0_AUTH_TOKEN }}
+          dataset: ${{ secrets.DASH0_DATASET }}
+          path: ci-scratch
+          ttl: 1h
+          prefix: preview-dashboards-ci
+          comment: 'false'
+
+      - name: Verify the preview exists, then delete it
+        env:
+          PREVIEWS: ${{ steps.preview.outputs.previews }}
+          PREVIEW_COUNT: ${{ steps.preview.outputs.preview-count }}
+        run: |
+          [ "$PREVIEW_COUNT" = "1" ] || { echo "Error: expected preview-count 1, got '$PREVIEW_COUNT'"; exit 1; }
+          echo "$PREVIEWS" | jq -e '.[0].url | startswith("https://")'
+          PREVIEW_ID=$(echo "$PREVIEWS" | jq -r '.[0].id')
+          dash0 dashboards get "$PREVIEW_ID"
+          dash0 dashboards delete "$PREVIEW_ID" --force
