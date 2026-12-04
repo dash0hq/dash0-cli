@@ -10,7 +10,7 @@ component: slos
 note: "The SLO reference and the `slos` topic of `dash0 skill show` now describe `thresholdMetric` SLOs with `budgetingMethod: Timeslices`, which judge each minute against a limit, such as a p99 latency"
 
 # Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
-issues: [0]
+issues: [469]
 
 # (Optional) One or more lines of additional information to render under the primary note.
 # These lines will be padded with 2 spaces and then inserted directly into the document.
