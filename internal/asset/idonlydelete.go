@@ -59,6 +59,7 @@ var idOnlyDeleteWarnings = map[string]*idOnlyDeleteWarning{
 	"skill":                       nil,
 	"awsmetricscrapeconfig":       nil,
 	"telemetrytransformationrule": nil,
+	"darkplanerepositorysettings": nil,
 }
 
 // IdentifiedByIDOnly reports whether a document of a kind that needs the

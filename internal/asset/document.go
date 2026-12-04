@@ -246,6 +246,14 @@ func ParseDocumentHeader(data []byte) (kind, name, id string, err error) {
 		// The integration id is the only key: there is one config per integration.
 		id = dash0api.GetAwsMetricScrapeConfigID(&cfg)
 
+	case "darkplanerepositorysettings":
+		var settings dash0api.RepositorySettingsDefinition
+		if err := dash0yaml.Unmarshal(data, &settings); err != nil {
+			return "", "", "", fmt.Errorf("failed to decode document: %w", err)
+		}
+		name = settings.Metadata.Name
+		id = dash0api.GetDarkplaneRepositorySettingsID(&settings)
+
 	case "generativeaievaluation":
 		var evaluation dash0api.GenerativeAiEvaluationDefinition
 		if err := dash0yaml.Unmarshal(data, &evaluation); err != nil {

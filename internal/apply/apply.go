@@ -76,12 +76,13 @@ Supported asset types:
   - Dash0Skill (Agent0 custom skill)
   - Dash0AwsMetricScrapeConfig
   - Dash0GenerativeAiEvaluation (eval)
+  - DarkplaneRepositorySettings (AutoMerge settings of a repository)
 
 A PrometheusRule CRD that mixes alerting and recording rules is dispatched to both endpoints; alerting rules become check rules and recording rules become a recording rule.
 
 If an asset exists, it will be updated. If it doesn't exist, it will be created.
 
-[experimental] Pass --since <ref> (requires --experimental/-X) to also delete assets whose definition existed at <ref> but is no longer present in -f's current contents, detected by identifier (id or origin), never by file path. A removed Dash0Dataset is deleted like any other kind, as a 30-day soft delete: dashboards, check rules, synthetic checks and views are kept for 30 days, and applying the same slug again within that time restores them; telemetry is removed as its retention expires. --force skips the per-deletion confirmation prompt and accepts a non-ancestor --since ref; --accept-non-ancestor-ref accepts a non-ancestor ref on its own, without also skipping the per-deletion prompt.` + internal.CONFIG_HINT,
+[experimental] Pass --since <ref> (requires --experimental/-X) to also delete assets whose definition existed at <ref> but is no longer present in -f's current contents, detected by identifier (id or origin), never by file path. A removed Dash0Dataset is deleted like any other kind, as a 30-day soft delete: dashboards, check rules, synthetic checks and views are kept for 30 days, and applying the same slug again within that time restores them; telemetry is removed as its retention expires. A removed DarkplaneRepositorySettings document resets the repository's AutoMerge settings to the defaults and keeps the repository. --force skips the per-deletion confirmation prompt and accepts a non-ancestor --since ref; --accept-non-ancestor-ref accepts a non-ancestor ref on its own, without also skipping the per-deletion prompt.` + internal.CONFIG_HINT,
 		Example: `  # Apply a single asset
   dash0 apply -f dashboard.yaml
 
@@ -511,6 +512,22 @@ func applyDocument(ctx context.Context, apiClient dash0api.Client, doc asset.Doc
 			return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "AWS integration", AssetID: doc.ID})
 		}
 		return []applyResult{{kind: asset.AwsMetricScrapeConfigKind, name: result.Name, id: result.ID, action: applyAction(result.Action), before: result.Before, after: result.After}}, nil
+	case "darkplanerepositorysettings":
+		// Organization-level: the repository decides the dataset, so the
+		// CLI's --dataset is not passed.
+		settings, _, err := asset.ParseDarkplaneRepositorySettings(doc.Raw)
+		if err != nil {
+			return nil, err
+		}
+		ref, ok := asset.DarkplaneRepositorySettingsTarget(settings)
+		if !ok {
+			return nil, asset.ErrDarkplaneRepositorySettingsMissingTarget
+		}
+		result, err := asset.ImportDarkplaneRepositorySettings(ctx, apiClient, doc.Raw, settings, ref)
+		if err != nil {
+			return nil, darkplaneRepositorySettingsError(err, ref)
+		}
+		return []applyResult{{kind: asset.DarkplaneRepositorySettingsKind, name: result.Name, id: result.ID, action: applyAction(result.Action), before: result.Before, after: result.After}}, nil
 	case "generativeaievaluation":
 		var evaluation dash0api.GenerativeAiEvaluationDefinition
 		if err := dash0yaml.Unmarshal(doc.Raw, &evaluation); err != nil {
@@ -529,6 +546,13 @@ func applyDocument(ctx context.Context, apiClient dash0api.Client, doc asset.Doc
 	default:
 		return nil, fmt.Errorf("unsupported kind: %s", doc.Kind)
 	}
+}
+
+func darkplaneRepositorySettingsError(err error, ref asset.DarkplaneRepositoryRef) error {
+	if explained := asset.ExplainDarkplaneRepositorySettingsError(err, ref); explained != nil {
+		return explained
+	}
+	return client.HandleAPIError(err, client.ErrorContext{AssetType: "repository", AssetID: ref.String()})
 }
 
 // applyCheckRule handles a single CheckRule (native, non-CRD) document.

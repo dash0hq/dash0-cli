@@ -50,6 +50,10 @@ func kindDocumentWith(t *testing.T, kind string, identifiers updateIdentifiers) 
 	case "prometheusrule":
 		return "apiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: checkout\n" + identifiers.labelBlock(true) +
 			"spec:\n  groups:\n    - name: g\n      rules:\n        - alert: a\n          expr: up == 0\n        - record: r\n          expr: up\n"
+	case "darkplanerepositorysettings":
+		return "apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n  name: acme/api\n" + identifiers.labelBlock(true) +
+			"spec:\n  botMode: auto_approve\n  triggerMode: auto\n  waitForChecks: true\n  softThreshold: 75\n" +
+			"  softRiskCriteria:\n    - name: Blast radius\n      prompt: Score containment.\n      multiplier: 1\n  pathRules: []\n"
 	}
 	for _, command := range updateCommands {
 		if command.name == updateCommandByKind[kind] {
@@ -99,6 +103,8 @@ func changedKindDocument(t *testing.T, kind string) string {
 		return strings.Replace(kindDocument(t, kind), "    name: checkout\n", "    name: changed\n", 1)
 	case "prometheusrule":
 		return strings.Replace(kindDocument(t, kind), "expr: up\n", "expr: up + 1\n", 1)
+	case "darkplanerepositorysettings":
+		return strings.Replace(kindDocument(t, kind), "softThreshold: 75\n", "softThreshold: 80\n", 1)
 	}
 	document := strings.ReplaceAll(kindDocument(t, kind), "name: checkout\n", "name: changed\n")
 	return strings.Replace(document, "namespaces: []\n", "namespaces:\n    - namespace: AWS/Lambda\n      metrics: [Errors]\n", 1)
@@ -131,6 +137,8 @@ func invalidKindDocument(t *testing.T, kind string) string {
 		return strings.Replace(kindDocument(t, kind), "priority: 100", "priority: 7", 1)
 	case "sampling":
 		return "kind: Dash0Sampling\nmetadata:\n  name: checkout\n  labels:\n    dash0.com/origin: o\nspec:\n  conditions:\n    kind: error\n    spec: {}\n"
+	case "darkplanerepositorysettings":
+		return "apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n  name: acme/api\nspec:\n  botMode: auto_approve\n"
 	}
 	// Every other kind has no check of its own, so two documents without an
 	// identifier that infer the same origin are the error it reports.
@@ -149,10 +157,34 @@ type fakeAPI struct {
 // every integration has a config, so the API never answers 404 for it.
 const awsIntegrationPath = "/api/aws-metric-scrape-configs/" + characterizationID
 
+// The repositories AutoMerge observes. The CLI cannot add one, and every
+// repository has settings, so the API never answers 404 for them.
+const (
+	darkplaneRepositoriesPath = "/api/darkplane/repositories"
+	otherRepositoryID         = "22222222-2222-4222-8222-222222222222"
+)
+
+func darkplaneRepositoryJSON(account, name, id string) string {
+	return `{"kind":"DarkplaneRepository","metadata":{"name":"` + account + "/" + name + `","labels":{"dash0.com/id":"` + id + `"}},"spec":{"provider":"github","account":"` + account + `","name":"` + name + `","botMode":"auto_approve","openPullRequests":0}}`
+}
+
+func darkplaneRepositorySettingsJSON(slug, id string) []byte {
+	return []byte(`{"apiVersion":"dash0.com/v1alpha1","kind":"DarkplaneRepositorySettings","metadata":{"name":"` + slug + `","labels":{"dash0.com/id":"` + id + `"}},` +
+		`"spec":{"botMode":"auto_approve","triggerMode":"auto","waitForChecks":true,"softThreshold":50,"softRiskCriteria":[{"name":"Blast radius","prompt":"Score containment.","multiplier":1}],"protectedPaths":[],"pathRules":[]}}`)
+}
+
+func isDarkplaneRepositorySettingsPath(urlPath string) bool {
+	return strings.HasPrefix(urlPath, darkplaneRepositoriesPath+"/") && strings.HasSuffix(urlPath, "/settings")
+}
+
 func newFakeAPI(t *testing.T) (*testutil.MockServer, *fakeAPI) {
 	t.Helper()
 	fake := &fakeAPI{stored: map[string][]byte{
 		awsIntegrationPath: []byte(`{"apiVersion":"dash0.com/v1alpha1","kind":"Dash0AwsMetricScrapeConfig","metadata":{"labels":{"dash0.com/id":"` + characterizationID + `"}},"spec":{"namespaces":[]}}`),
+		darkplaneRepositoriesPath: []byte(`{"items":[` + darkplaneRepositoryJSON("acme", "api", characterizationID) + `,` +
+			darkplaneRepositoryJSON("acme", "web", otherRepositoryID) + `],"cursors":{}}`),
+		darkplaneRepositoriesPath + "/" + characterizationID + "/settings": darkplaneRepositorySettingsJSON("acme/api", characterizationID),
+		darkplaneRepositoriesPath + "/" + otherRepositoryID + "/settings":  darkplaneRepositorySettingsJSON("acme/web", otherRepositoryID),
 	}}
 	server := testutil.NewMockServer(t, testutil.FixturesDir())
 	server.OnDefault(fake.serve)
@@ -194,6 +226,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		if r.URL.Path == awsIntegrationPath {
 			body = withCreatedAtAnnotation(body)
+		}
+		if isDarkplaneRepositorySettingsPath(r.URL.Path) {
+			body = withStoredMetadata(body, f.stored[r.URL.Path])
 		}
 		f.stored[r.URL.Path] = body
 		_, _ = w.Write(body)
@@ -244,6 +279,22 @@ func withCreatedAtAnnotation(body []byte) []byte {
 		return body
 	}
 	return annotated
+}
+
+// withStoredMetadata returns the settings a write stores: the API keeps the
+// repository's metadata, which a write cannot change, and replaces the spec.
+func withStoredMetadata(body, stored []byte) []byte {
+	var settings, before map[string]any
+	if json.Unmarshal(body, &settings) != nil || json.Unmarshal(stored, &before) != nil {
+		return body
+	}
+	settings["apiVersion"] = before["apiVersion"]
+	settings["metadata"] = before["metadata"]
+	merged, err := json.Marshal(settings)
+	if err != nil {
+		return body
+	}
+	return merged
 }
 
 // normalizedJSON returns body with its object keys sorted, so a request body
@@ -1766,6 +1817,59 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 				},
 			},
 		},
+		"darkplanerepositorysettings": {
+			dryRun: cliRun{
+				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
+					"  id.yaml\n" +
+					"    * Delete AutoMerge settings \"acme/api\" (11111111-1111-4111-8111-111111111111)\n" +
+					"  slug.yaml\n" +
+					"    * Delete AutoMerge settings \"acme/web\" (acme/web)\n",
+			},
+			dryRunJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"id.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"AutoMerge settings\",\n" +
+					"        \"name\": \"acme/api\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  },\n" +
+					"  {\n" +
+					"    \"path\": \"slug.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"AutoMerge settings\",\n" +
+					"        \"name\": \"acme/web\",\n" +
+					"        \"originOrId\": \"acme/web\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+			},
+			diff: cliRun{
+				stdout: "id.yaml\n" +
+					"  Delete AutoMerge settings \"acme/api\" (11111111-1111-4111-8111-111111111111)\n" +
+					"slug.yaml\n" +
+					"  Delete AutoMerge settings \"acme/web\" (acme/web)\n",
+				err: "2 differences pending",
+			},
+			apply: cliRun{
+				stdout: "AutoMerge settings \"acme/api\" (11111111-1111-4111-8111-111111111111) cleared\n" +
+					"AutoMerge settings \"acme/web\" cleared\n",
+				requests: []string{
+					"DELETE /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+					"GET /api/darkplane/repositories?limit=200&search=acme%2Fweb",
+					"DELETE /api/darkplane/repositories/22222222-2222-4222-8222-222222222222/settings",
+				},
+			},
+		},
 	}
 
 	for _, kind := range asset.ValidKinds {
@@ -1848,6 +1952,8 @@ func TestApplyValidation_KindCharacterization(t *testing.T) {
 			"Hint: set spec.enabled to true or false; without it the rule would be created disabled",
 		"telemetrytransformationrule": "validation failed with 1 error:\n" +
 			"  spec.priority must be 0, 100, 200, 300, or 400",
+		"darkplanerepositorysettings": "validation failed with 1 error:\n" +
+			"  document 1: spec.triggerMode, spec.waitForChecks, spec.softThreshold, spec.softRiskCriteria required: an update replaces the whole settings spec, so export the current settings with 'get -o yaml' and edit that",
 	}
 
 	for _, kind := range asset.ValidKinds {
@@ -3921,6 +4027,129 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 				requests: []string{
 					"GET /api/telemetry-transformation-rules/o?dataset=ds",
 					"PUT /api/telemetry-transformation-rules/o?dataset=ds {\"kind\":\"Dash0TelemetryTransformationRule\",\"metadata\":{\"labels\":{\"dash0.com/dataset\":\"ds\"},\"name\":\"changed\"},\"spec\":{\"context\":\"log\",\"display\":{\"name\":\"changed\"},\"enabled\":true,\"priority\":100,\"signal\":\"logs\",\"transformations\":[{\"name\":\"t\",\"statements\":[\"set(attributes[\\\"a\\\"], \\\"b\\\")\"]}]}}",
+				},
+			},
+		},
+		"darkplanerepositorysettings": {
+			dryRun: cliRun{
+				stdout: "Dry run: 1 document validated\n" +
+					"  * Apply AutoMerge settings \"acme/api\" (11111111-1111-4111-8111-111111111111)\n",
+			},
+			dryRunJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"apply\",\n" +
+					"        \"kind\": \"AutoMerge settings\",\n" +
+					"        \"name\": \"acme/api\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+			},
+			diffCreate: cliRun{
+				stdout: "--- AutoMerge settings (before)\n" +
+					"+++ AutoMerge settings (after)\n" +
+					"@@ -3,6 +3,6 @@\n" +
+					" - multiplier: 1\n" +
+					"   name: Blast radius\n" +
+					"   prompt: Score containment.\n" +
+					"-softThreshold: 50\n" +
+					"+softThreshold: 75\n" +
+					" triggerMode: auto\n" +
+					" waitForChecks: true\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+				},
+			},
+			diffCreateJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"update\",\n" +
+					"        \"kind\": \"AutoMerge settings\",\n" +
+					"        \"name\": \"acme/api\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+				},
+			},
+			applyCreate: cliRun{
+				stdout: "--- AutoMerge settings (before)\n" +
+					"+++ AutoMerge settings (after)\n" +
+					"@@ -3,6 +3,6 @@\n" +
+					" - multiplier: 1\n" +
+					"   name: Blast radius\n" +
+					"   prompt: Score containment.\n" +
+					"-softThreshold: 50\n" +
+					"+softThreshold: 75\n" +
+					" triggerMode: auto\n" +
+					" waitForChecks: true\n",
+				requests: []string{
+					"GET /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+					"PUT /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"DarkplaneRepositorySettings\",\"spec\":{\"botMode\":\"auto_approve\",\"pathRules\":[],\"protectedPaths\":[],\"softRiskCriteria\":[{\"multiplier\":1,\"name\":\"Blast radius\",\"prompt\":\"Score containment.\"}],\"softThreshold\":75,\"triggerMode\":\"auto\",\"waitForChecks\":true}}",
+				},
+			},
+			diffUpdate: cliRun{
+				stdout: "--- AutoMerge settings (before)\n" +
+					"+++ AutoMerge settings (after)\n" +
+					"@@ -3,6 +3,6 @@\n" +
+					" - multiplier: 1\n" +
+					"   name: Blast radius\n" +
+					"   prompt: Score containment.\n" +
+					"-softThreshold: 75\n" +
+					"+softThreshold: 80\n" +
+					" triggerMode: auto\n" +
+					" waitForChecks: true\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+				},
+			},
+			diffUpdateJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"update\",\n" +
+					"        \"kind\": \"AutoMerge settings\",\n" +
+					"        \"name\": \"acme/api\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+				err: "1 difference pending",
+				requests: []string{
+					"GET /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+				},
+			},
+			applyUpdate: cliRun{
+				stdout: "--- AutoMerge settings (before)\n" +
+					"+++ AutoMerge settings (after)\n" +
+					"@@ -3,6 +3,6 @@\n" +
+					" - multiplier: 1\n" +
+					"   name: Blast radius\n" +
+					"   prompt: Score containment.\n" +
+					"-softThreshold: 75\n" +
+					"+softThreshold: 80\n" +
+					" triggerMode: auto\n" +
+					" waitForChecks: true\n",
+				requests: []string{
+					"GET /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings",
+					"PUT /api/darkplane/repositories/11111111-1111-4111-8111-111111111111/settings {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"DarkplaneRepositorySettings\",\"spec\":{\"botMode\":\"auto_approve\",\"pathRules\":[],\"protectedPaths\":[],\"softRiskCriteria\":[{\"multiplier\":1,\"name\":\"Blast radius\",\"prompt\":\"Score containment.\"}],\"softThreshold\":80,\"triggerMode\":\"auto\",\"waitForChecks\":true}}",
 				},
 			},
 		},

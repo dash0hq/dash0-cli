@@ -358,7 +358,7 @@ See the [agent mode specification](docs/commands.md#agent-mode) for the full pri
 
 Apply asset definitions from a file, directory, or stdin.
 The input may contain multiple YAML documents separated by `---`.
-Supported asset types: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule` (alerting and recording rules), `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, and `Dash0GenerativeAiEvaluation`.
+Supported asset types: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule` (alerting and recording rules), `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0GenerativeAiEvaluation`, and `DarkplaneRepositorySettings` (AutoMerge settings).
 
 From a single file:
 
@@ -826,6 +826,23 @@ dash0 -X auth-tokens create -f token.yaml --secret-file "$RUNNER_TEMP/ingest-tok
 ```bash
 # Delete an auth token
 dash0 -X auth-tokens delete <id>
+```
+
+### AutoMerge settings (experimental)
+
+```bash
+# Show the bot mode, criteria, thresholds and path rules of a repository
+dash0 -X automerge settings get acme/api
+```
+
+```bash
+# Export, edit, and replace them; the update fails if someone changed them in between
+dash0 -X automerge settings get acme/api -o yaml > automerge.yaml
+dash0 -X automerge settings update -f automerge.yaml --dry-run
+dash0 -X automerge settings update -f automerge.yaml
+
+# Or keep them in git: apply replaces them, and apply --since resets removed ones to the defaults
+dash0 apply -f automerge.yaml
 ```
 
 ### AWS metric scrape configs (experimental)
