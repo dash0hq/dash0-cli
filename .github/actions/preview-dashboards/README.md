@@ -36,7 +36,7 @@ jobs:
           path: dashboards/
 ```
 
-You can use any git ref: `@main`, `@v1.25.0`, or `@<commit-sha>`.
+You can use any git ref: `@main`, `@v1.26.0`, or `@<commit-sha>`.
 The `pull-requests: write` permission lets the action comment on the pull request.
 The `concurrency` group keeps two quick pushes from posting two comments.
 
