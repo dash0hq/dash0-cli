@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.27.0
+
+
+### Enhancements
+
+
+- `time-series-aggregations, signal-to-metrics-rules`: Aggregate metrics per Kubernetes workload and choose how gauges merge: time series aggregations accept the `keep_entity` and `drop_entity` attribute modifications, `context: resource`, and `spec.gaugeAggregation`, and gauge signal-to-metrics rules accept `spec.output.gaugeAggregation` (#467)
+  `keep_entity` and `drop_entity` keep or remove all resource attributes of the OpenTelemetry entity types in `spec.entities`, such as `k8s.pod` or `k8s.deployment`.
+  `gaugeAggregation` is `avg`, `sum`, `min`, `max`, or `last`, and a document that leaves it out resets it to `last`, which `diff` and `update` now show.
+  
+
+- `slos`: The SLO reference and the `slos` topic of `dash0 skill show` now describe `thresholdMetric` SLOs with `budgetingMethod: Timeslices`, which judge each minute against a limit, such as a p99 latency (#469)
+  Before, the reference said that Dash0 rejects these fields.
+  It now has an example, the rules a threshold query must follow, and the fields Dash0 still rejects.
+  
+
 ## 1.26.0
 
 
