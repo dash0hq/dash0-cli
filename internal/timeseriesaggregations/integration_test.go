@@ -590,15 +590,7 @@ func TestCreateTimeSeriesAggregationFromFile_StripsOriginFromBody(t *testing.T) 
 	cmd.SetArgs([]string{"tsa", "create", "-f", writeDoc(t, docWithOrigin), "--api-url", server.URL, "--auth-token", testAuthToken})
 	require.NoError(t, cmd.Execute())
 
-	var body *dash0api.TimeSeriesAggregationDefinition
-	for _, req := range server.Requests() {
-		if req.Method == http.MethodPut {
-			var decoded dash0api.TimeSeriesAggregationDefinition
-			require.NoError(t, json.Unmarshal(req.Body, &decoded))
-			body = &decoded
-		}
-	}
-	require.NotNil(t, body, "expected a PUT request")
+	body := singlePutBody(t, server)
 	if body.Metadata.Labels != nil {
 		assert.Nil(t, body.Metadata.Labels.Dash0Comorigin, "origin travels in the URL path, not the body")
 		assert.Nil(t, body.Metadata.Labels.Dash0Comversion)
@@ -643,17 +635,8 @@ func TestTimeSeriesAggregation_EntityKindsAndGaugeAggregationRoundTrip(t *testin
 	require.NoError(t, err)
 	assert.Contains(t, output, "no changes", "the export matches the stored aggregation")
 
-	var body *dash0api.TimeSeriesAggregationDefinition
-	var raw string
-	for _, req := range server.Requests() {
-		if req.Method == http.MethodPut {
-			var decoded dash0api.TimeSeriesAggregationDefinition
-			require.NoError(t, json.Unmarshal(req.Body, &decoded))
-			body, raw = &decoded, string(req.Body)
-		}
-	}
-	require.NotNil(t, body, "expected a PUT request")
-	assert.NotContains(t, raw, `"keyMatcher":{}`, "an entity kind must not send an empty keyMatcher")
+	body := singlePutBody(t, server)
+	assert.NotContains(t, string(putRequests(server)[0].Body), `"keyMatcher":{}`, "an entity kind must not send an empty keyMatcher")
 	require.NotNil(t, body.Spec.GaugeAggregation)
 	assert.Equal(t, dash0api.TimeSeriesAggregationGaugeAggregationSum, *body.Spec.GaugeAggregation)
 	require.NotNil(t, body.Spec.AttributeModifications)
@@ -1031,4 +1014,24 @@ func TestDeleteTimeSeriesAggregation_NotFoundWithoutForce(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
+}
+
+func putRequests(server *testutil.MockServer) []testutil.RecordedRequest {
+	var puts []testutil.RecordedRequest
+	for _, req := range server.Requests() {
+		if req.Method == http.MethodPut {
+			puts = append(puts, req)
+		}
+	}
+	return puts
+}
+
+// singlePutBody decodes the body of the one PUT the server received.
+func singlePutBody(t *testing.T, server *testutil.MockServer) dash0api.TimeSeriesAggregationDefinition {
+	t.Helper()
+	puts := putRequests(server)
+	require.Len(t, puts, 1)
+	var body dash0api.TimeSeriesAggregationDefinition
+	require.NoError(t, json.Unmarshal(puts[0].Body, &body))
+	return body
 }
