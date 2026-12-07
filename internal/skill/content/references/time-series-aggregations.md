@@ -55,4 +55,8 @@ Origins are unique per organization, while each aggregation belongs to exactly o
 
 The document has no `apiVersion`; the CLI ignores one if a file sets it. `spec.priority` is an integer from 0 to 4 and defaults to 2, and the API rejects any other value. When more than one aggregation matches a metric, only the one with the lowest priority applies.
 
+`spec.gaugeAggregation` sets how the copies of a gauge that several collectors report merge: `avg`, `sum`, `min`, `max`, or `last`, the default when it is omitted.
+
+In `spec.attributeModifications`, `keep_entity` and `drop_entity` keep or remove the resource attributes of the OpenTelemetry entity types listed in `spec.entities`, such as `k8s.deployment`, and take no `context` or `keyMatcher`. `keep_attributes` and `drop_attributes` accept `context: resource`, `scope`, or `datapoint` to limit them to one kind of attribute.
+
 `time-series-aggregations get` also returns a deleted time series aggregation: the table output shows a `Deleted:` line, and `-o yaml` and `-o json` carry the `dash0.com/deleted-at` annotation under `metadata.annotations`. `time-series-aggregations list` does not show deleted time series aggregations. `apply`, `time-series-aggregations create`, and `time-series-aggregations update` with the origin of a deleted time series aggregation bring it back and print `restored`; `apply` and `time-series-aggregations update` then show a diff of any other fields that changed. `time-series-aggregations update --dry-run` prints `would be restored` instead, and the time series aggregation stays deleted.

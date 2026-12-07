@@ -121,4 +121,6 @@ Origins are unique per organization while each rule belongs to one dataset, so a
 
 Run `dash0 s2m test -f <file>` before `create` or `apply` to validate a definition and see how many logs or spans it matches; it creates nothing.
 
+`spec.output.gaugeAggregation` applies only to `spec.output.type: gauge` and sets how the copies that several collectors report merge: `avg`, `sum`, `min`, `max`, or `last`, the default when it is omitted.
+
 `signal-to-metrics-rules get` also returns a deleted signal-to-metrics rule: the table output shows a `Deleted:` line, and `-o yaml` and `-o json` carry the `dash0.com/deleted-at` annotation under `metadata.annotations`. `signal-to-metrics-rules list` does not show deleted signal-to-metrics rules. `apply`, `signal-to-metrics-rules create`, and `signal-to-metrics-rules update` with the origin of a deleted signal-to-metrics rule bring it back and print `restored`; `apply` and `signal-to-metrics-rules update` then show a diff of any other fields that changed. `signal-to-metrics-rules update --dry-run` prints `would be restored` instead, and the signal-to-metrics rule stays deleted.
