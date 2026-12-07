@@ -382,6 +382,7 @@ func writeColorizedDiff(w io.Writer, text string) error {
 const (
 	notificationChannelDefaultFrequency  = "10m0s"
 	timeSeriesAggregationDefaultPriority = 2
+	defaultGaugeAggregation              = dash0api.TimeSeriesAggregationGaugeAggregationLast
 )
 
 // withOmittedFieldsAsStored returns after with each field it leaves out set to
@@ -404,12 +405,28 @@ func withOmittedFieldsAsStored(before, after any) any {
 		return &withDefault
 	case *dash0api.TimeSeriesAggregationDefinition:
 		aggregation, ok := after.(*dash0api.TimeSeriesAggregationDefinition)
-		if !ok || aggregation == nil || stored == nil || stored.Spec.Priority == nil || aggregation.Spec.Priority != nil {
+		if !ok || aggregation == nil || stored == nil {
 			return after
 		}
 		withDefault := *aggregation
-		priority := timeSeriesAggregationDefaultPriority
-		withDefault.Spec.Priority = &priority
+		if stored.Spec.Priority != nil && aggregation.Spec.Priority == nil {
+			priority := timeSeriesAggregationDefaultPriority
+			withDefault.Spec.Priority = &priority
+		}
+		if stored.Spec.GaugeAggregation != nil && aggregation.Spec.GaugeAggregation == nil {
+			gaugeAggregation := defaultGaugeAggregation
+			withDefault.Spec.GaugeAggregation = &gaugeAggregation
+		}
+		return &withDefault
+	case *dash0api.SignalToMetricsDefinition:
+		rule, ok := after.(*dash0api.SignalToMetricsDefinition)
+		if !ok || rule == nil || stored == nil || stored.Spec.Output.GaugeAggregation == nil || rule.Spec.Output.GaugeAggregation != nil ||
+			rule.Spec.Output.Type == nil || *rule.Spec.Output.Type != dash0api.SignalToMetricsOutputTypeGauge {
+			return after
+		}
+		withDefault := *rule
+		gaugeAggregation := defaultGaugeAggregation
+		withDefault.Spec.Output.GaugeAggregation = &gaugeAggregation
 		return &withDefault
 	case *dash0api.SkillDefinition:
 		return withStoredSkillDefaultEnabled(stored, after)

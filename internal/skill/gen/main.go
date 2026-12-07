@@ -174,6 +174,8 @@ var topics = []topicSpec{
 			"to. Use a distinct origin per dataset.\n\n" +
 			"Run `dash0 s2m test -f <file>` before `create` or `apply` to validate a definition and see how many " +
 			"logs or spans it matches; it creates nothing.\n\n" +
+			"`spec.output.gaugeAggregation` applies only to `spec.output.type: gauge` and sets how the copies that " +
+			"several collectors report merge: `avg`, `sum`, `min`, `max`, or `last`, the default when it is omitted.\n\n" +
 			deletedAssetNote("signal-to-metrics-rules", "signal-to-metrics rule", "signal-to-metrics rules", "origin"),
 	},
 	{
@@ -231,6 +233,12 @@ var topics = []topicSpec{
 			"The document has no `apiVersion`; the CLI ignores one if a file sets it. `spec.priority` is an integer " +
 			"from 0 to 4 and defaults to 2, and the API rejects any other value. When more than one aggregation " +
 			"matches a metric, only the one with the lowest priority applies.\n\n" +
+			"`spec.gaugeAggregation` sets how the copies of a gauge that several collectors report merge: `avg`, " +
+			"`sum`, `min`, `max`, or `last`, the default when it is omitted.\n\n" +
+			"In `spec.attributeModifications`, `keep_entity` and `drop_entity` keep or remove the resource attributes " +
+			"of the OpenTelemetry entity types listed in `spec.entities`, such as `k8s.deployment`, and take no " +
+			"`context` or `keyMatcher`. `keep_attributes` and `drop_attributes` accept `context: resource`, `scope`, " +
+			"or `datapoint` to limit them to one kind of attribute.\n\n" +
 			deletedAssetNote("time-series-aggregations", "time series aggregation", "time series aggregations", "origin"),
 	},
 	{name: "traces", sections: []string{"traces get"}},
