@@ -753,6 +753,37 @@ func assertNoMethod(t *testing.T, requests []testutil.RecordedRequest, method, m
 // real `dash0 slos create -f <file>` command path.
 // sloWithService returns the standard document with spec.service replaced, and
 // no identifier labels, so `create -f` takes the POST path.
+const thresholdTimeslicesSLO = `apiVersion: openslo.com/v1
+kind: SLO
+metadata:
+  name: checkout-p99-latency
+  labels:
+    dash0.com/origin: dash0-cli_checkout-p99-latency
+  annotations:
+    dash0.com/display-name: Checkout p99 latency
+spec:
+  description: The p99 latency of the checkout service stays at or under 500 ms in 99 percent of minutes over a rolling 28-day window.
+  service: checkout
+  budgetingMethod: Timeslices
+  timeWindow:
+    - duration: 28d
+      isRolling: true
+  indicator:
+    metadata:
+      name: checkout-p99-latency-ms
+    spec:
+      thresholdMetric:
+        metricSource:
+          type: Prometheus
+          spec:
+            query: 'histogram_quantile(0.99, sum(rate({otel_metric_name="http.server.request.duration",service_name="checkout"}[1m]))) * 1000'
+  objectives:
+    - displayName: p99 at most 500 ms
+      target: 0.99
+      op: lte
+      value: 500
+`
+
 func sloWithService(service string) string {
 	return strings.Replace(sloWithLabels(""), "service: checkout", "service: "+service, 1)
 }
@@ -847,6 +878,49 @@ func TestCreateSLOFromFile_ServiceIdentityIsSentVerbatim(t *testing.T) {
 				"spec.service must reach the API byte-for-byte; the namespace/name split is server-side")
 		})
 	}
+}
+
+func TestCreateSLOFromFile_ThresholdTimeslicesIsSentVerbatim(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	const origin = "dash0-cli_checkout-p99-latency"
+	const query = `histogram_quantile(0.99, sum(rate({otel_metric_name="http.server.request.duration",service_name="checkout"}[1m]))) * 1000`
+
+	server := newInferredOriginSLOServer(t)
+
+	yamlFile := filepath.Join(t.TempDir(), "slo.yaml")
+	require.NoError(t, os.WriteFile(yamlFile, []byte(thresholdTimeslicesSLO), 0644))
+
+	cmd := NewSlosCmd()
+	cmd.SetArgs([]string{"create", "-f", yamlFile, "--api-url", server.URL, "--auth-token", testAuthToken})
+
+	var err error
+	testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.NoError(t, err)
+
+	put := findRecordedRequest(server.Requests(), http.MethodPut, apiPathSLOs+"/"+origin)
+	require.NotNil(t, put, "expected a recorded PUT to %s/%s", apiPathSLOs, origin)
+
+	var sent dash0api.SloDefinition
+	require.NoError(t, json.Unmarshal(put.Body, &sent))
+	assert.Equal(t, dash0api.Timeslices, sent.Spec.BudgetingMethod)
+	require.NotNil(t, sent.Spec.Indicator)
+	assert.Nil(t, sent.Spec.Indicator.Spec.RatioMetric)
+	require.NotNil(t, sent.Spec.Indicator.Spec.ThresholdMetric)
+	assert.Equal(t, query, sent.Spec.Indicator.Spec.ThresholdMetric.MetricSource.Spec["query"])
+
+	require.Len(t, sent.Spec.Objectives, 1)
+	objective := sent.Spec.Objectives[0]
+	require.NotNil(t, objective.Op)
+	assert.Equal(t, dash0api.SloComparisonOperatorLte, *objective.Op)
+	require.NotNil(t, objective.Value)
+	assert.Equal(t, float32(500), *objective.Value)
+	require.NotNil(t, objective.Target)
+	assert.Equal(t, float32(0.99), *objective.Target)
+	assert.Nil(t, objective.TimeSliceWindow, "got timeSliceWindow %v, want it left to the server default", objective.TimeSliceWindow)
+	assert.Nil(t, objective.TimeSliceTarget, "got timeSliceTarget %v, want it left to the server default", objective.TimeSliceTarget)
 }
 
 func TestCreateSLOFromFile_UpsertByOrigin(t *testing.T) {

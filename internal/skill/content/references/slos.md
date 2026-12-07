@@ -35,7 +35,12 @@ The API accepts both spellings on write and canonicalizes to `openslo.com/v1` on
 The domain-qualified form is a deliberate Dash0 drift from upstream: a Kubernetes CustomResourceDefinition API group must contain a dot, so the same document can also be installed as a custom resource.
 
 **Only a subset of the specification is supported.**
-A document must declare exactly one objective, an inline `ratioMetric` indicator, `Occurrences` budgeting, and a single rolling `4w`/`28d` time window.
+A document must declare exactly one objective, an inline indicator, and a single rolling `4w`/`28d` time window.
+The indicator and the budgeting method go together in one of two ways:
+
+- An inline `ratioMetric` with `budgetingMethod: Occurrences` counts good events against all events.
+- An inline `thresholdMetric` with `budgetingMethod: Timeslices` judges each minute as good or bad, as described below.
+
 When `timeWindow` is omitted a rolling 28d window is used, and the evaluation window is currently fixed at 28d regardless of the value provided.
 That default is not materialized on read: an SLO created without `timeWindow` returns `timeWindow: null` rather than an explicit 28d window, so a stored document cannot be used to tell "defaulted to 28d" apart from "unset".
 
@@ -43,22 +48,50 @@ These fields are rejected with a 400:
 
 | Rejected | Use instead |
 |----------|-------------|
-| `spec.indicator.spec.thresholdMetric` | an inline `ratioMetric` |
+| a `thresholdMetric` with `Occurrences` budgeting, or a `ratioMetric` with `Timeslices` budgeting | a `ratioMetric` with `Occurrences`, or a `thresholdMetric` with `Timeslices` |
+| `RatioTimeslices` budgeting | `budgetingMethod: Occurrences` or `budgetingMethod: Timeslices` |
 | `spec.indicatorRef` | an inline `spec.indicator` |
 | `metricSource.metricSourceRef` | an inline `metricSource.spec.query` |
 | more than one objective, or composite objectives (`compositeWeight`, per-objective `indicator`/`indicatorRef`) | one objective that uses the SLO's top-level indicator |
-| threshold objective fields (`op`, `value`) | `target` or `targetPercent` |
-| time-slice objective fields (`timeSliceTarget`, `timeSliceWindow`) | `Occurrences` budgeting |
-| `Timeslices` and `RatioTimeslices` budgeting | `budgetingMethod: Occurrences` |
+| `op`, `value`, `timeSliceTarget`, or `timeSliceWindow` on an `Occurrences` SLO | `target` or `targetPercent` only |
+| a `Timeslices` objective without `op` or `value`, with an `op` other than `lt`, `lte`, `gt`, or `gte`, or with a `value` that is not a finite number | `op` set to `lt`, `lte`, `gt`, or `gte`, and a finite `value` |
+| a `timeSliceWindow` other than `1m`, or a `timeSliceTarget` other than `1` | leave both out, because `1m` and `1` are the defaults |
 | calendar-aligned windows (`timeWindow[].calendar`, `isRolling: false`, or a duration other than `4w`/`28d`) | `duration: 28d` with `isRolling: true` |
 
 **`spec.alertPolicies` is the one exception.**
 It is accepted for OpenSLO compatibility but silently ignored: alert policies are not stored, not evaluated, and not returned on read.
 Do not rely on it, and use check rules for alerting instead.
 
-**Queries must be bare PromQL vector selectors.**
+**Queries are PromQL, and the rules depend on the indicator.**
 Only `metricSource.type: Prometheus` is supported; other types are rejected with a 400.
-`metricSource.spec.query` must be a plain vector selector with label matchers only — no function calls and no aggregations, so no `rate()` and no `sum()` — because Dash0 applies the counter and windowing math itself, driven by `ratioMetric.counter`.
+For a `ratioMetric` with `counter: true`, the default, each `metricSource.spec.query` must be a plain vector selector with label matchers only.
+It has no function calls and no aggregations, so no `rate()` and no `sum()`, because Dash0 applies the counter and windowing math itself.
+A `thresholdMetric` query is a full PromQL expression that returns one value per minute, with the rules below.
+
+**A `thresholdMetric` judges each minute against a limit.**
+Its query returns a value for each minute, such as the p99 latency or the percentage of failed requests.
+Each minute, Dash0 compares that value with the objective's `op` and `value`, and the minute is good when the comparison holds.
+The SLI is the share of good minutes in the window, and `target` or `targetPercent` sets the share the SLO promises.
+When the query returns several series, the worst one decides, which is the highest value for `lt` and `lte` and the lowest value for `gt` and `gte`.
+A minute in which the query returns no value, or only NaN, is neither good nor bad, and is not counted.
+
+The objective sets the limit with these fields:
+
+- `op` is `lt`, `lte`, `gt`, or `gte`, and is required.
+- `value` is the limit, in the unit the query returns, and is required.
+  For a latency in seconds, `0.5` means 500 ms.
+- `timeSliceWindow` and `timeSliceTarget` are optional, and must be `1m` and `1` when set.
+  Each time slice is one minute, and the value of the whole minute must be within the limit.
+
+Dash0 evaluates the query once a minute, so the query must:
+
+- return an instant vector;
+- read ranges of at most `1m`, such as `rate(...[1m])`, where a range inside a subquery adds to the range of the subquery around it;
+- leave out the `@` modifier, the `smoothed` modifier, a negative `offset`, and the `step()` and `range()` functions.
+
+In a subquery, functions such as `rate` and `increase` need at least two samples, so use a step of at most half the range, such as `[1m:30s]`.
+A query that breaks one of these rules is rejected with a 400 that names the rule.
+See the [SLO YAML example](#asset-yaml-formats) with a threshold SLI for a complete document.
 
 **`spec.service` packs the service namespace and name into one string.**
 The API splits on the first `/`, so `payments/eu` links the SLO to the service named `eu` in the namespace `payments`, and a value with no slash is just a service name.
@@ -69,9 +102,11 @@ A value matching no service is not an error — the SLO is simply not linked to 
 `metadata.labels` and `metadata.annotations` carry Dash0-specific keys under the `dash0.com/` prefix that upstream OpenSLO does not define, including `dash0.com/origin`, `dash0.com/id`, `dash0.com/dataset`, `dash0.com/display-name`, `dash0.com/enabled`, and `dash0.com/folder-path`.
 SLO evaluation also applies a fixed 5-minute settling delay: at any moment the SLI reflects telemetry that arrived at least 5 minutes ago, so late-arriving signals are counted, at the cost of a small, fixed lag between live behavior and SLO state.
 
-**The same document body is what the Dash0 operator's SLO custom resource accepts.**
-The operator defines an `openslo.com/v1` `SLO` CRD (group `openslo.com`, kind `SLO`, version `v1`) whose spec is the same supported subset — `description`, `service`, `budgetingMethod`, `timeWindow`, an inline `indicator` with a `ratioMetric` over `good`/`total` Prometheus sources, and `objectives` — and it deliberately omits `alertPolicies` and `indicatorRef`.
+**For a `ratioMetric` SLO, the same document body is what the Dash0 operator's SLO custom resource accepts.**
+The operator defines an `openslo.com/v1` `SLO` CRD (group `openslo.com`, kind `SLO`, version `v1`) whose spec is the `ratioMetric` part of the supported subset.
+Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inline `indicator` with a `ratioMetric` over `good`/`total` Prometheus sources, and `objectives`, and it deliberately omits `alertPolicies` and `indicatorRef`.
 So one document body can be applied through the CLI, the Terraform provider, or `kubectl apply`.
+The CRD accepts only `Occurrences` budgeting, so a `thresholdMetric` SLO cannot be applied with `kubectl apply`.
 That CRD is not released yet ([dash0hq/dash0-operator#1247](https://github.com/dash0hq/dash0-operator/pull/1247)), so treat the `kubectl apply` path as forthcoming rather than available today.
 
 SLO (Dash0's OpenSLO v1 dialect — see the "SLO documents and OpenSLO v1 compatibility" section below for how it differs from upstream OpenSLO v1).
@@ -120,6 +155,42 @@ spec:
   objectives:
     - displayName: 99% availability
       target: 0.99
+```
+
+SLO with a threshold SLI and time slices, which judges each minute instead of each event (see the "SLO documents and OpenSLO v1 compatibility" section for the rules).
+The query returns the p99 latency of the `checkout` service for each minute, and the minute is good when that value is at most 500.
+The histogram records seconds, so `* 1000` turns the value into milliseconds, the unit of `value`:
+
+```yaml
+apiVersion: openslo.com/v1
+kind: SLO
+metadata:
+  name: checkout-p99-latency
+  labels:
+    dash0.com/origin: dash0-cli_checkout-p99-latency
+  annotations:
+    dash0.com/display-name: Checkout p99 latency
+spec:
+  description: The p99 latency of the checkout service stays at or under 500 ms in 99 percent of minutes over a rolling 28-day window.
+  service: checkout
+  budgetingMethod: Timeslices
+  timeWindow:
+    - duration: 28d
+      isRolling: true
+  indicator:
+    metadata:
+      name: checkout-p99-latency-ms
+    spec:
+      thresholdMetric:
+        metricSource:
+          type: Prometheus
+          spec:
+            query: 'histogram_quantile(0.99, sum(rate({otel_metric_name="http.server.request.duration",service_name="checkout"}[1m]))) * 1000'
+  objectives:
+    - displayName: p99 at most 500 ms
+      target: 0.99
+      op: lte
+      value: 500
 ```
 
 `create` and `apply` read `dash0.com/id` first and update the SLO at that id when it exists. Otherwise they PUT to `dash0.com/origin`, or to an origin inferred from the kind, `metadata.name`, and the dataset, so applying the same document again updates the same SLO and never creates a second one. The server assigns ids, so a hand-written document pins `dash0.com/origin` or relies on the inferred one. See the `apply` topic for the routing rule.
