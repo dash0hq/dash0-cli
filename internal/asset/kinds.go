@@ -18,6 +18,8 @@ type kindBehavior struct {
 	// the dry run show for a document.
 	decodeHeader func(data []byte) (name, id string, err error)
 	apply        func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error)
+	// plan is the read diff makes instead of apply's write.
+	plan func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error)
 	// idOnlyDelete is the warning `apply --since` prints before it deletes an
 	// asset its document identified by dash0.com/id alone, or nil.
 	idOnlyDelete *idOnlyDeleteWarning
@@ -32,8 +34,8 @@ var kinds map[string]kindBehavior
 // such as KindDisplayName, which a package-level initializer cannot do.
 func init() {
 	kinds = map[string]kindBehavior{
-		"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard},
-		"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard},
+		"dashboard":          {displayName: "Dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard},
+		"ephemeraldashboard": {displayName: "Ephemeral dashboard", decodeHeader: dashboardHeader, apply: applyDashboard, plan: previewDashboard},
 		"persesdashboard": {
 			displayName: "PersesDashboard",
 			decodeHeader: header(func(perses *dash0api.PersesDashboard) (string, string) {
@@ -44,6 +46,7 @@ func init() {
 				return dash0api.GetPersesDashboardName(perses), id
 			}),
 			apply: applyDashboard,
+			plan:  previewDashboard,
 		},
 		"checkrule": {
 			displayName: "Check rule",
@@ -51,6 +54,7 @@ func init() {
 				return dash0api.GetCheckRuleName(rule), idThenOrigin(rule)
 			}),
 			apply: applyCheckRule,
+			plan:  previewCheckRules,
 		},
 		"prometheusrule": {
 			displayName: "PrometheusRule",
@@ -65,6 +69,7 @@ func init() {
 				return partial.Metadata.Name, id
 			}),
 			apply: applyPrometheusRule,
+			plan:  previewPrometheusRule,
 		},
 		"recordingrule": {displayName: "Recording rule"},
 		"syntheticcheck": {
@@ -83,6 +88,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
+			plan: previewSyntheticCheck,
 		},
 		"slo": {
 			displayName: "SLO",
@@ -100,6 +106,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
+			plan:         previewSLO,
 			idOnlyDelete: idOnlyDelete("SLO", "an SLO", "SLOs", SLOUsesOrigin),
 		},
 		"view": {
@@ -118,6 +125,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: doc.Kind, ImportResult: result}}, nil
 			},
+			plan: previewView,
 		},
 		"spamfilter": {
 			displayName: "Spam filter",
@@ -127,6 +135,7 @@ func init() {
 				return dash0api.GetSpamFilterName(filter), dash0api.GetSpamFilterID(filter)
 			}),
 			apply:        applySpamFilter,
+			plan:         previewSpamFilter,
 			idOnlyDelete: idOnlyDelete("spam filter", "a spam filter", "spam filters", SpamFilterUsesOrigin),
 		},
 		"notificationchannel": {
@@ -149,6 +158,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0NotificationChannel", ImportResult: result}}, nil
 			},
+			plan: previewNotificationChannel,
 		},
 		"timeseriesaggregation": {
 			displayName: "Time series aggregation",
@@ -170,6 +180,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0TimeSeriesAggregation", ImportResult: result}}, nil
 			},
+			plan: previewTimeSeriesAggregation,
 		},
 		"signaltometrics": {
 			displayName: SignalToMetricsRuleDisplayKind,
@@ -191,6 +202,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0SignalToMetrics", ImportResult: result}}, nil
 			},
+			plan:         previewSignalToMetricsRule,
 			idOnlyDelete: idOnlyDelete("signal-to-metrics rule", "a signal-to-metrics rule", "signal-to-metrics rules", SignalToMetricsRuleUsesOrigin),
 		},
 		"sampling": {
@@ -213,6 +225,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0Sampling", ImportResult: result}}, nil
 			},
+			plan:         previewSamplingRule,
 			idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
 		},
 		"telemetrytransformationrule": {
@@ -239,6 +252,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0TelemetryTransformationRule", ImportResult: result}}, nil
 			},
+			plan: previewTelemetryTransformationRule,
 		},
 		"team": {
 			displayName: "Team",
@@ -260,6 +274,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0Team", ImportResult: result}}, nil
 			},
+			plan:         previewTeam,
 			idOnlyDelete: idOnlyDelete("team", "a team", "teams", TeamUsesOrigin),
 		},
 		"dataset": {
@@ -282,6 +297,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0Dataset", ImportResult: result}}, nil
 			},
+			plan: previewDataset,
 		},
 		"authtoken": {displayName: "Auth token"},
 		"skill": {
@@ -304,6 +320,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0Skill", ImportResult: result}}, nil
 			},
+			plan: previewCustomSkill,
 		},
 		"awsmetricscrapeconfig": {
 			displayName: "AWS metric scrape config",
@@ -323,6 +340,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
 			},
+			plan: previewAwsMetricScrapeConfig,
 		},
 		"darkplanerepositorysettings": {
 			displayName: DarkplaneRepositorySettingsDisplayKind,
@@ -349,6 +367,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: DarkplaneRepositorySettingsKind, ImportResult: result}}, nil
 			},
+			plan: previewDarkplaneRepositorySettings,
 		},
 		"generativeaievaluation": {
 			displayName: GenerativeAiEvaluationDisplayName,
@@ -370,6 +389,7 @@ func init() {
 				}
 				return []AppliedAsset{{Kind: "Dash0GenerativeAiEvaluation", ImportResult: result}}, nil
 			},
+			plan:         previewGenerativeAiEvaluation,
 			idOnlyDelete: idOnlyDelete("eval", "an eval", "evals", GenerativeAiEvaluationUsesOrigin),
 		},
 	}

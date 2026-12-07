@@ -10,13 +10,13 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/preview"
 )
 
-// plannedDoc pairs one input document with the docPlans it expanded to.
+// plannedDoc pairs one input document with the assets it expanded to.
 type plannedDoc struct {
 	doc   asset.Document
-	plans []docPlan
+	plans []asset.PlannedAsset
 }
 
-// buildPlan turns each docPlan into a create or an update, plus --since's
+// buildPlan turns each planned asset into a create or an update, plus --since's
 // deletions when sincePlan is non-nil. A soft-deleted asset is a create,
 // because apply restores it. Each update is compared once, and the diff text
 // is kept for printing.
@@ -26,17 +26,17 @@ func buildPlan(planned []plannedDoc, sincePlan *gitutil.SincePlan) (*preview.Pla
 	for _, pd := range planned {
 		documents = append(documents, pd.doc)
 		for _, p := range pd.plans {
-			change := preview.Change{Op: "create", Kind: p.displayKind, Name: p.name, OriginOrID: p.plan.Key}
-			if p.reportID != "" {
-				change.OriginOrID = p.reportID
+			change := preview.Change{Op: "create", Kind: p.DisplayKind, Name: p.Name, OriginOrID: p.Plan.Key}
+			if p.ReportID != "" {
+				change.OriginOrID = p.ReportID
 			}
 			// A PrometheusRule expands to check rules and a recording rule,
 			// which apply --dry-run's one CRD row has no kind for.
 			if asset.NormalizeKind(pd.doc.Kind) != "prometheusrule" {
-				change.Kind, change.TextKind = pd.doc.Kind, p.displayKind
+				change.Kind, change.TextKind = pd.doc.Kind, p.DisplayKind
 			}
-			if p.plan.Action == asset.ActionUpdated {
-				text, err := asset.UnifiedDiff(asset.KindDisplayName(p.displayKind), p.plan.Before, p.plan.Proposed)
+			if p.Plan.Action == asset.ActionUpdated {
+				text, err := asset.UnifiedDiff(asset.KindDisplayName(p.DisplayKind), p.Plan.Before, p.Plan.Proposed)
 				if err != nil {
 					return nil, err
 				}

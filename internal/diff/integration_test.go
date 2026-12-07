@@ -949,7 +949,7 @@ spec:
 // update). They disagree on "kind" for any document whose `kind:` is not the
 // CLI's own display name for the asset: apply emits the document's declared
 // kind (asset.Document.Kind), while diff emits a display kind hardcoded per
-// branch of planDocument -- so a PersesDashboard reads as "PersesDashboard"
+// kind's plan entry in asset.PlanDocument -- so a PersesDashboard reads as "PersesDashboard"
 // from apply and "Dashboard" from diff. Consumers such as the sync-assets
 // GitHub Action key off this field.
 //

@@ -215,7 +215,7 @@ func characterize(t *testing.T, kind string, variant identifierVariant) upsertKe
 	require.NoError(t, err)
 
 	apiClient := &keyRecordingClient{}
-	_, planErr := planDocument(context.Background(), apiClient, asset.Document{Kind: docKind, ID: headerID, Raw: raw}, nil, false)
+	_, planErr := asset.PlanDocument(context.Background(), apiClient, asset.Document{Kind: docKind, ID: headerID, Raw: raw}, nil, false)
 	reads := apiClient.reads
 	if planErr != nil {
 		reads = append(reads, "error: "+planErr.Error())
