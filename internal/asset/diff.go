@@ -378,10 +378,11 @@ func writeColorizedDiff(w io.Writer, text string) error {
 }
 
 // Server defaults the API stores when a write leaves the field out, even over
-// a stored value that differs. A gauge aggregation left out is `last`.
+// a stored value that differs.
 const (
 	notificationChannelDefaultFrequency  = "10m0s"
 	timeSeriesAggregationDefaultPriority = 2
+	defaultGaugeAggregation              = dash0api.TimeSeriesAggregationGaugeAggregationLast
 )
 
 // withOmittedFieldsAsStored returns after with each field it leaves out set to
@@ -413,7 +414,7 @@ func withOmittedFieldsAsStored(before, after any) any {
 			withDefault.Spec.Priority = &priority
 		}
 		if stored.Spec.GaugeAggregation != nil && aggregation.Spec.GaugeAggregation == nil {
-			gaugeAggregation := dash0api.TimeSeriesAggregationGaugeAggregationLast
+			gaugeAggregation := defaultGaugeAggregation
 			withDefault.Spec.GaugeAggregation = &gaugeAggregation
 		}
 		return &withDefault
@@ -424,7 +425,7 @@ func withOmittedFieldsAsStored(before, after any) any {
 			return after
 		}
 		withDefault := *rule
-		gaugeAggregation := dash0api.TimeSeriesAggregationGaugeAggregationLast
+		gaugeAggregation := defaultGaugeAggregation
 		withDefault.Spec.Output.GaugeAggregation = &gaugeAggregation
 		return &withDefault
 	case *dash0api.SkillDefinition:
