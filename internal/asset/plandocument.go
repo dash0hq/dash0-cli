@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
@@ -14,6 +13,9 @@ import (
 // PlannedAsset is one asset a document would create or update. A
 // PrometheusRule CRD expands to one per alert plus one for its recording rules.
 type PlannedAsset struct {
+	// DisplayKind is any kind spelling KindDisplayName accepts: a display
+	// name, a CRD kind, or a normalized kind. Pass it through KindDisplayName
+	// before showing it.
 	DisplayKind string
 	Name        string
 	Plan        ImportPlan
@@ -197,9 +199,6 @@ func previewSamplingRule(ctx context.Context, apiClient dash0api.Client, doc Doc
 		if warning := SamplingTurnOnWarningInNewDataset(rule, dataset); warning != "" {
 			plan.Warnings = append(plan.Warnings, warning)
 		}
-	}
-	for _, warning := range plan.Warnings {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
 	return []PlannedAsset{{DisplayKind: "Dash0Sampling", Name: name, Plan: plan, ReadDenied: denied}}, nil
 }

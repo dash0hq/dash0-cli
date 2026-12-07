@@ -10,13 +10,13 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/preview"
 )
 
-// plannedDoc pairs one input document with the docPlans it expanded to.
+// plannedDoc pairs one input document with the assets it expanded to.
 type plannedDoc struct {
 	doc   asset.Document
-	plans []docPlan
+	plans []asset.PlannedAsset
 }
 
-// buildPlan turns each docPlan into a create or an update, plus --since's
+// buildPlan turns each planned asset into a create or an update, plus --since's
 // deletions when sincePlan is non-nil. A soft-deleted asset is a create,
 // because apply restores it. Each update is compared once, and the diff text
 // is kept for printing.

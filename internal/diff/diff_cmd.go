@@ -139,6 +139,7 @@ func runDiff(ctx context.Context, flags *diffFlags) error {
 	if err != nil {
 		return err
 	}
+	printPlanWarnings(planned)
 	if err := checkInferredOriginWrites(planned, dataset); err != nil {
 		return err
 	}
@@ -200,7 +201,7 @@ func planEach(ctx context.Context, apiClient dash0api.Client, documents []asset.
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			plans, err := planDocument(ctx, apiClient, doc, dataset, inNewDataset)
+			plans, err := asset.PlanDocument(ctx, apiClient, doc, dataset, inNewDataset)
 			if err != nil {
 				errs[i] = fmt.Errorf("%s (%s): %w", doc.Location(), doc.Kind, err)
 				failed.Store(true)
@@ -224,6 +225,18 @@ func firstError(errs []error) error {
 		}
 	}
 	return nil
+}
+
+// printPlanWarnings writes each plan's warnings to stderr, such as a sampling
+// rule that turns sampling on.
+func printPlanWarnings(planned []plannedDoc) {
+	for _, pd := range planned {
+		for _, p := range pd.plans {
+			for _, warning := range p.Plan.Warnings {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
+		}
+	}
 }
 
 // warnDeniedReads names each asset whose 403 was dropped, because a token

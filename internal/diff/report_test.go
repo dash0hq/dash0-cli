@@ -15,14 +15,14 @@ func viewDoc(filePath, id string) asset.Document {
 	return asset.Document{Kind: "View", ID: id, FilePath: filePath, Raw: []byte("kind: View\nmetadata:\n  name: v\n  labels:\n    dash0.com/id: " + id + "\n")}
 }
 
-func updatePlan(displayKind, name, key string, before, proposed any) docPlan {
-	return docPlan{DisplayKind: displayKind, Name: name, Plan: asset.ImportPlan{Key: key, Action: asset.ActionUpdated, Before: before, Proposed: proposed}}
+func updatePlan(displayKind, name, key string, before, proposed any) asset.PlannedAsset {
+	return asset.PlannedAsset{DisplayKind: displayKind, Name: name, Plan: asset.ImportPlan{Key: key, Action: asset.ActionUpdated, Before: before, Proposed: proposed}}
 }
 
 func TestBuildPlan_Create(t *testing.T) {
 	planned := []plannedDoc{{
 		doc:   viewDoc("view.yaml", ""),
-		plans: []docPlan{{DisplayKind: "View", Name: "my-view", Plan: asset.ImportPlan{Action: asset.ActionCreated, Proposed: &dash0api.ViewDefinition{}}}},
+		plans: []asset.PlannedAsset{{DisplayKind: "View", Name: "my-view", Plan: asset.ImportPlan{Action: asset.ActionCreated, Proposed: &dash0api.ViewDefinition{}}}},
 	}}
 
 	plan, err := buildPlan(planned, nil)
@@ -39,7 +39,7 @@ func TestBuildPlan_Create(t *testing.T) {
 func TestBuildPlan_RestoreIsCreate(t *testing.T) {
 	planned := []plannedDoc{{
 		doc:   viewDoc("view.yaml", "view-id"),
-		plans: []docPlan{{DisplayKind: "View", Name: "v", Plan: asset.ImportPlan{Key: "view-id", Action: asset.ActionRestored, Before: &dash0api.ViewDefinition{}, Proposed: &dash0api.ViewDefinition{}}}},
+		plans: []asset.PlannedAsset{{DisplayKind: "View", Name: "v", Plan: asset.ImportPlan{Key: "view-id", Action: asset.ActionRestored, Before: &dash0api.ViewDefinition{}, Proposed: &dash0api.ViewDefinition{}}}},
 	}}
 
 	plan, err := buildPlan(planned, nil)
@@ -52,7 +52,7 @@ func TestBuildPlan_UpdateWithRealChange(t *testing.T) {
 	before.Metadata.Name = "old-name"
 	after := &dash0api.ViewDefinition{}
 	after.Metadata.Name = "new-name"
-	planned := []plannedDoc{{doc: viewDoc("view.yaml", "view-id"), plans: []docPlan{updatePlan("View", "new-name", "view-id", before, after)}}}
+	planned := []plannedDoc{{doc: viewDoc("view.yaml", "view-id"), plans: []asset.PlannedAsset{updatePlan("View", "new-name", "view-id", before, after)}}}
 
 	plan, err := buildPlan(planned, nil)
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestBuildPlan_UpdateWithNoChange(t *testing.T) {
 	after := &dash0api.SyntheticCheckDefinition{}
 	after.Metadata.Name = "same-name"
 	after.Spec.Schedule.Locations = []string{"us-oregon", "de-frankfurt"}
-	planned := []plannedDoc{{doc: viewDoc("check.yaml", "check-id"), plans: []docPlan{updatePlan("SyntheticCheck", "same-name", "check-id", before, after)}}}
+	planned := []plannedDoc{{doc: viewDoc("check.yaml", "check-id"), plans: []asset.PlannedAsset{updatePlan("SyntheticCheck", "same-name", "check-id", before, after)}}}
 
 	plan, err := buildPlan(planned, nil)
 	require.NoError(t, err)
@@ -90,7 +90,7 @@ func TestBuildPlan_SharedIDKeepsEachDiff(t *testing.T) {
 	recording.Metadata.Name = "mixed"
 	planned := []plannedDoc{{
 		doc: asset.Document{Kind: "PrometheusRule", FilePath: "rules.yaml"},
-		plans: []docPlan{
+		plans: []asset.PlannedAsset{
 			updatePlan("CheckRule", "g - A", "shared-id", ruleBefore, ruleAfter),
 			updatePlan("RecordingRule", "mixed", "shared-id", recording, recording),
 		},
@@ -138,7 +138,7 @@ func TestBuildPlan_DeclaredCheckRuleIsNotDeleted(t *testing.T) {
 func TestBuildPlan_MixedCreateAndDeleteInSameFile(t *testing.T) {
 	planned := []plannedDoc{{
 		doc:   viewDoc("assets.yaml", ""),
-		plans: []docPlan{{DisplayKind: "View", Name: "survivor", Plan: asset.ImportPlan{Action: asset.ActionCreated, Proposed: &dash0api.ViewDefinition{}}}},
+		plans: []asset.PlannedAsset{{DisplayKind: "View", Name: "survivor", Plan: asset.ImportPlan{Action: asset.ActionCreated, Proposed: &dash0api.ViewDefinition{}}}},
 	}}
 	sincePlan := &gitutil.SincePlan{
 		Plan:  gitutil.DeletionPlan{ByIdentifier: []gitutil.Deletion{{Kind: "checkrule", Identifier: "gone-id", Path: "assets.yaml#1"}}},
@@ -158,7 +158,7 @@ func TestBuildPlan_MixedCreateAndDeleteInSameFile(t *testing.T) {
 func TestRenderReportText_SingleFileMixesDeletionsInIdentifierOrder(t *testing.T) {
 	planned := []plannedDoc{{
 		doc:   viewDoc("/abs/assets.yaml", "b-view"),
-		plans: []docPlan{{DisplayKind: "View", Name: "survivor", Plan: asset.ImportPlan{Key: "b-view", Action: asset.ActionCreated, Proposed: &dash0api.ViewDefinition{}}}},
+		plans: []asset.PlannedAsset{{DisplayKind: "View", Name: "survivor", Plan: asset.ImportPlan{Key: "b-view", Action: asset.ActionCreated, Proposed: &dash0api.ViewDefinition{}}}},
 	}}
 	sincePlan := &gitutil.SincePlan{
 		Plan:  gitutil.DeletionPlan{ByIdentifier: []gitutil.Deletion{{Kind: "view", Identifier: "a-view", Path: "assets.yaml#1"}}},
