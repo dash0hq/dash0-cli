@@ -71,7 +71,7 @@ jobs:
       # are needed on PR builds. `source-root` and `transformations-file` inherit their defaults
       # (`.` and `.github/workflows/sync-docs/transformations.yaml`).
       - name: sync docs to dash0.com/docs
-        uses: dash0hq/sync-docs-action@c30aaaaa93f3f8a88b9f9e3acd31cfff3e086954 # v0.6.0
+        uses: dash0hq/sync-docs-action@cb2f785f544af62902145e9a07ca97d74af3769b # v0.7.0
         with:
           dry-run: ${{ inputs.dry-run }}
           target-repository: ${{ secrets.SYNC_DOCUMENTATION_TARGET_REPOSITORY }}
