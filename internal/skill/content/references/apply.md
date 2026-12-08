@@ -155,9 +155,12 @@ These checks run during the validation phase, before any document in the run is 
 - A label or annotation that the API ignores prints a warning.
   The labels and annotations that `aws-log-group-policies get -o yaml` exports are not warned about.
 
-The CLI sends no metadata.
-Without `dash0.com/version` the write is not fenced by revision, so the file replaces whatever is stored, including changes made in the UI since the file was exported.
-The CLI never changes the origin that owns the policy: a document whose `dash0.com/origin` differs from the stored one fails, and a document without one updates the policy whoever owns it.
+They do not follow the [routing rule](#routing-rule): the integration id is the only key.
+The read cannot tell an unknown integration from one without a policy, so the plan, a dry run, and `diff` show it as a create; the write then fails with the integration not found.
+The CLI sends the revision it read as `dash0.com/version`, so the write fails when the policy changed between that read and the write, and the printed diff is always the one written; re-run the command to read the policy again.
+A `dash0.com/version` in the file is ignored, so the file still replaces changes made in the UI since it was exported.
+The first policy of an integration, or the first after a delete, sends `dash0.com/origin`, or the origin the CLI infers from the integration id; an update never sends it.
+A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
 `apply` prints `created` when the integration had no policy or a deleted one, and a diff otherwise.
 
 `DarkplaneRepositorySettings` documents replace the AutoMerge settings of a repository, as [`automerge settings update`](#automerge-settings-update-experimental) does.
@@ -351,6 +354,7 @@ A `Dash0AwsMetricScrapeConfig` document removed since `<ref>` clears the integra
 Dash0 stops scraping CloudWatch metrics for that integration, and the integration itself is kept.
 
 A `Dash0AwsLogGroupInstrumentationPolicy` document removed since `<ref>` deletes the integration's policy with the `keep` disposition: the log groups it forwards keep forwarding.
+A policy that is already deleted counts as deleted and is not deleted again, so an earlier `remove` disposition stays in effect.
 Removing forwarding needs explicit consent, which only [`aws-log-group-policies delete --remove-forwarding`](#aws-log-group-policies-delete-experimental) gives.
 
 A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.

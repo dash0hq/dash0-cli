@@ -44,7 +44,7 @@ $ dash0 -X aws-log-group-policies get 27755ed0-0009-422d-8c11-19c6dd72df98
 Kind: AWS log-group policy
 Integration ID: 27755ed0-0009-422d-8c11-19c6dd72df98
 Dataset: default
-Origin: dash0-cli
+Origin: dash0-cli_4e71485746a455ba40ef4c1ebdf6ac09
 Revision: 3
 On no longer matching: keep
 Rules (any rule matches; all conditions of a rule must hold):
@@ -66,7 +66,9 @@ Create or replace the log-group instrumentation policy of an AWS integration wit
 There is no `create`: `update` creates the policy when the integration has none.
 If the integration id argument is omitted, it is taken from the document's `dash0.com/id` label; when both are given, they must match.
 The document is validated before any API call, as described for [`apply`](#apply).
-The file replaces whatever is stored: the CLI does not send the `dash0.com/version` revision, so a change made in the UI since the export is overwritten.
+The file replaces the stored policy, including a change made in the UI since the export; a `dash0.com/version` in the file is ignored.
+The write expects the revision the CLI read just before it, so a policy that changes in between fails with an error that asks you to re-run the command.
+An unknown integration fails with the AWS integration not found; `--dry-run` cannot detect it and shows the policy as created.
 The output is a unified diff of the before and after states, or `created` when the integration had no policy or a deleted one.
 
 ```bash
@@ -84,6 +86,8 @@ With `--remove-forwarding`, Dash0 removes their subscription filters, and the co
 In agent mode, `--remove-forwarding` requires an explicit `--force` and otherwise refuses before any API call; a delete that keeps forwarding is confirmed automatically, as other deletes are.
 Log groups selected by hand keep forwarding either way.
 Prompts for confirmation unless `--force` is passed.
+The CLI reads the policy first and deletes it at that revision, so a policy that changes in between fails with an error that asks you to re-run the command.
+A policy that is already deleted counts as deleted and is not deleted again, so its disposition does not change.
 With `--force`, a policy that does not exist counts as deleted.
 
 ```bash

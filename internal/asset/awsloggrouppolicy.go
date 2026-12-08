@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
-	"strings"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
@@ -93,7 +91,7 @@ func ParseAwsLogGroupPolicy(raw []byte) (*dash0api.AwsLogGroupInstrumentationPol
 	policy.Kind = AwsLogGroupPolicyKind
 	policy.Spec = spec
 
-	return &policy, awsLogGroupPolicyMetadataWarnings(doc.Metadata), nil
+	return &policy, metadataWarnings(doc.Metadata, awsLogGroupPolicyMetadataKeys, "on an AWS log-group policy; only spec is stored"), nil
 }
 
 // validateAwsLogGroupPolicySpec catches the enum mistakes the API would reject,
@@ -113,56 +111,35 @@ func validateAwsLogGroupPolicySpec(spec *dash0api.AwsLogGroupPolicySpec) error {
 	return nil
 }
 
-func awsLogGroupPolicyMetadataWarnings(metadata map[string]json.RawMessage) []string {
-	var ignored []string
-	for field, value := range metadata {
-		if field == "name" {
-			continue
-		}
-		allowed, known := awsLogGroupPolicyMetadataKeys[field]
-		if !known {
-			ignored = append(ignored, "metadata."+field)
-			continue
-		}
-		var entries map[string]json.RawMessage
-		if json.Unmarshal(value, &entries) != nil {
-			continue // a non-map value already failed the typed decode
-		}
-		for key := range entries {
-			if !allowed[key] {
-				ignored = append(ignored, fmt.Sprintf("metadata.%s[%q]", field, key))
-			}
-		}
-	}
-	if len(ignored) == 0 {
-		return nil
-	}
-	sort.Strings(ignored)
-	return []string{fmt.Sprintf("the Dash0 API ignores %s on an AWS log-group policy; only spec is stored", strings.Join(ignored, ", "))}
-}
-
 // ImportAwsLogGroupPolicy creates or replaces the log-group policy of an AWS
 // integration, and recreates a deleted one.
 //
-// No metadata is sent. Without dash0.com/version the write is not fenced, so
-// the last write wins, which is what a declarative file means. Without
-// dash0.com/origin the CLI never conflicts with the origin that owns the policy.
+// The write is fenced by the revision the plan read, so a policy changed since
+// then fails instead of being overwritten, and the printed diff is the one
+// written. The origin is sent only by the create, as for AWS metric scrape
+// configs.
 func ImportAwsLogGroupPolicy(
 	ctx context.Context,
 	apiClient dash0api.Client,
 	policy *dash0api.AwsLogGroupInstrumentationPolicy,
 	integrationID string,
 ) (ImportResult, error) {
-	plan, err := PlanAwsLogGroupPolicy(ctx, apiClient, policy, integrationID)
+	plan, expectedRevision, err := planAwsLogGroupPolicy(ctx, apiClient, policy, integrationID)
 	if err != nil {
 		return ImportResult{}, err
 	}
 
 	body := *policy
 	body.Metadata = dash0api.AwsLogGroupPolicyMetadata{}
+	if plan.Action == ActionCreated {
+		dash0api.SetAwsLogGroupInstrumentationPolicyOrigin(&body, AwsLogGroupPolicyIdentity(policy, integrationID).CreateOrigin())
+	}
+	if expectedRevision != nil {
+		dash0api.SetAwsLogGroupInstrumentationPolicyRevision(&body, *expectedRevision)
+	}
 	result, err := apiClient.UpdateAwsLogGroupInstrumentationPolicy(ctx, integrationID, &body)
 	if err != nil {
-		return ImportResult{}, err
+		return ImportResult{}, ExplainAwsLogGroupPolicySuperseded(err, integrationID)
 	}
 
 	return ImportResult{
@@ -174,36 +151,100 @@ func ImportAwsLogGroupPolicy(
 	}, nil
 }
 
+// ExplainAwsLogGroupPolicySuperseded explains a write the API rejected because
+// the policy changed since the CLI read it, and returns any other error as is.
+// It does not wrap the API error, because HandleAPIError would report the 400
+// as an invalid request.
+func ExplainAwsLogGroupPolicySuperseded(err error, integrationID string) error {
+	if dash0api.IsSupersededVersion(err) {
+		return fmt.Errorf("AWS log-group policy of integration %q changed since it was read; re-run the command", integrationID)
+	}
+	return err
+}
+
 // PlanAwsLogGroupPolicy reads the policy ImportAwsLogGroupPolicy would
 // replace. An integration without a policy, or with a deleted one, makes the
-// write a create. An unknown integration fails here with a 404 from the write
-// path, not the read, because the read cannot tell it apart from "no policy".
+// write a create. An unknown integration fails only on the write, with a 404,
+// because the read cannot tell it apart from "no policy".
 func PlanAwsLogGroupPolicy(
 	ctx context.Context,
 	apiClient dash0api.Client,
 	policy *dash0api.AwsLogGroupInstrumentationPolicy,
 	integrationID string,
 ) (ImportPlan, error) {
+	plan, _, err := planAwsLogGroupPolicy(ctx, apiClient, policy, integrationID)
+	return plan, err
+}
+
+// planAwsLogGroupPolicy also returns the revision the write must expect: the
+// stored policy's, a deleted policy's, or 0 when the integration never had one.
+// It is nil for a stored policy without a readable revision, so the write is
+// not fenced rather than fenced at a revision that would always fail.
+func planAwsLogGroupPolicy(
+	ctx context.Context,
+	apiClient dash0api.Client,
+	policy *dash0api.AwsLogGroupInstrumentationPolicy,
+	integrationID string,
+) (ImportPlan, *int64, error) {
 	if integrationID == "" {
-		return ImportPlan{}, ErrAwsLogGroupPolicyMissingID
+		return ImportPlan{}, nil, ErrAwsLogGroupPolicyMissingID
 	}
 	plan := ImportPlan{Key: integrationID, Action: ActionCreated, Proposed: policy}
 	before, err := apiClient.GetAwsLogGroupInstrumentationPolicy(ctx, integrationID)
 	if dash0api.IsNotFound(err) {
-		return plan, nil
+		var none int64
+		return plan, &none, nil
 	}
 	if err != nil {
-		return plan, err
+		return plan, nil, err
 	}
+	expectedRevision := storedAwsLogGroupPolicyRevision(before)
 	if dash0api.IsAwsLogGroupInstrumentationPolicyDeleted(before) {
-		return plan, nil
+		return plan, expectedRevision, nil
 	}
-	document, stored := dash0api.GetAwsLogGroupInstrumentationPolicyOrigin(policy), dash0api.GetAwsLogGroupInstrumentationPolicyOrigin(before)
-	if document != "" && stored != "" && stored != document {
-		return plan, &OriginMismatchError{ID: integrationID, Stored: stored, Document: document, IDRequired: true}
+	document := AwsLogGroupPolicyIdentity(policy, integrationID).Origin
+	if stored := dash0api.GetAwsLogGroupInstrumentationPolicyOrigin(before); document != "" && stored != "" && stored != document {
+		return plan, nil, &OriginMismatchError{ID: integrationID, Stored: stored, Document: document, IDRequired: true}
 	}
 	plan.Action, plan.Before = ActionUpdated, before
-	return plan, nil
+	return plan, expectedRevision, nil
+}
+
+func storedAwsLogGroupPolicyRevision(policy *dash0api.AwsLogGroupInstrumentationPolicy) *int64 {
+	revision, ok := dash0api.GetAwsLogGroupInstrumentationPolicyRevision(policy)
+	if !ok {
+		return nil
+	}
+	return &revision
+}
+
+// DeleteAwsLogGroupPolicy deletes the policy of an AWS integration at the
+// revision it reads first, so a policy recreated or changed since then fails
+// instead of being deleted. It sends no DELETE for a policy that is already
+// deleted, because a second delete would replace its disposition, and reports
+// it as already deleted. A 404 from the read is returned as is.
+func DeleteAwsLogGroupPolicy(ctx context.Context, apiClient dash0api.Client, integrationID string, disposition dash0api.AwsLogGroupPolicyDisposition) (alreadyDeleted bool, err error) {
+	stored, err := apiClient.GetAwsLogGroupInstrumentationPolicy(ctx, integrationID)
+	if err != nil {
+		return false, err
+	}
+	if dash0api.IsAwsLogGroupInstrumentationPolicyDeleted(stored) {
+		return true, nil
+	}
+	_, err = apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, integrationID, disposition, storedAwsLogGroupPolicyRevision(stored))
+	return false, ExplainAwsLogGroupPolicySuperseded(err, integrationID)
+}
+
+// AwsLogGroupPolicyIdentity returns what an AWS log-group policy is routed by.
+// The integration id is the id, and the inferred origin hashes it in place of
+// metadata.name, which the server sets to the integration id.
+func AwsLogGroupPolicyIdentity(policy *dash0api.AwsLogGroupInstrumentationPolicy, integrationID string) Identity {
+	return Identity{
+		ID:         integrationID,
+		Origin:     dash0api.GetAwsLogGroupInstrumentationPolicyOrigin(policy),
+		Inferred:   InferOrigin("awsloggroupinstrumentationpolicy", integrationID, ""),
+		IDRequired: true,
+	}
 }
 
 // normalizeAwsLogGroupPolicyForDiff keeps only what the CLI writes: the spec,

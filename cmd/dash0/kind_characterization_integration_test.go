@@ -1852,7 +1852,8 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 			apply: cliRun{
 				stdout: "AWS log-group policy \"<name>\" (11111111-1111-4111-8111-111111111111) deleted\n",
 				requests: []string{
-					"DELETE /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111?disposition=keep",
+					"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111",
+					"DELETE /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111?disposition=keep&expectedRevision=0",
 				},
 			},
 		},
@@ -4115,7 +4116,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 			},
 			applyCreate: cliRun{
 				stdout:   "AWS log-group policy (11111111-1111-4111-8111-111111111111) created\n",
-				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111", "PUT /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsLogGroupInstrumentationPolicy\",\"metadata\":{},\"spec\":{\"rules\":[]}}"},
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111", "PUT /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsLogGroupInstrumentationPolicy\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_f0d284d476f9a33d20698d054ff4b85c\",\"dash0.com/version\":\"0\"}},\"spec\":{\"rules\":[]}}"},
 			},
 			diffUpdate: cliRun{
 				stdout: "--- AWS log-group policy (before)\n" +
@@ -4159,7 +4160,7 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"+    - key: dash0.cloud.tags.team\n" +
 					"+      operator: is\n" +
 					"+      value: checkout\n",
-				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111", "PUT /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsLogGroupInstrumentationPolicy\",\"metadata\":{},\"spec\":{\"rules\":[{\"conditions\":[{\"key\":\"dash0.cloud.tags.team\",\"operator\":\"is\",\"value\":\"checkout\"}]}]}}"},
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111", "PUT /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsLogGroupInstrumentationPolicy\",\"metadata\":{\"labels\":{\"dash0.com/version\":\"0\"}},\"spec\":{\"rules\":[{\"conditions\":[{\"key\":\"dash0.cloud.tags.team\",\"operator\":\"is\",\"value\":\"checkout\"}]}]}}"},
 			},
 		},
 		"darkplanerepositorysettings": {

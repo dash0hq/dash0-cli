@@ -6,6 +6,7 @@ import (
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal"
+	"github.com/dash0hq/dash0-cli/internal/asset"
 	"github.com/dash0hq/dash0-cli/internal/client"
 	"github.com/dash0hq/dash0-cli/internal/confirmation"
 	"github.com/dash0hq/dash0-cli/internal/experimental"
@@ -85,12 +86,17 @@ func runDelete(ctx context.Context, integrationID string, flags *deleteFlags) er
 		return err
 	}
 
-	if _, err := apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, integrationID, disposition, nil); err != nil {
-		ectx := errorContext(integrationID)
+	ectx := errorContext(integrationID)
+	alreadyDeleted, err := asset.DeleteAwsLogGroupPolicy(ctx, apiClient, integrationID, disposition)
+	if err != nil {
 		if client.IsAlreadyDeleted(err, flags.Force, ectx) {
 			return nil
 		}
 		return client.HandleAPIError(err, ectx)
+	}
+	if alreadyDeleted {
+		client.PrintAlreadyDeleted(ectx)
+		return nil
 	}
 
 	if flags.RemoveForwarding {

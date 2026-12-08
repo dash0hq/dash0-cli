@@ -76,8 +76,6 @@ type routedKind struct {
 	// storedID is the dash0.com/id of every stored asset, for a kind whose
 	// id cannot differ from the document's, as a dataset's slug.
 	storedID string
-	// sendsNoOrigin kinds never send dash0.com/origin, not even on a create.
-	sendsNoOrigin bool
 	// keySuffix follows the key in the asset's path, as /settings does for a
 	// repository's AutoMerge settings.
 	keySuffix string
@@ -216,10 +214,10 @@ var routedKinds = map[string]routedKind{
 	},
 	"awsloggroupinstrumentationpolicy": {
 		// The integration id is the only key. A 404 is an integration without
-		// a policy, which the write creates without an origin.
+		// a policy, which the write creates with the origin.
 		path: "/api/aws-log-group-instrumentation-policies", fixture: "awsloggrouppolicies/get_active.json", orgLevel: true,
-		inferName: awsIntegrationID, sendsNoOrigin: true,
-		cases: awsLogGroupPolicyRouterCases,
+		inferName: awsIntegrationID,
+		cases:     awsLogGroupPolicyRouterCases,
 		document: func(labels string) string {
 			return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsLogGroupInstrumentationPolicy\nmetadata:\n" + labels + "spec:\n  rules: []\n"
 		},
@@ -406,7 +404,7 @@ var awsMetricScrapeConfigRouterCases = []routerCase{
 }
 
 // awsLogGroupPolicyRouterCases are the rule of the policy: it is written at its
-// integration id, created when the integration has none, and never sends an origin.
+// integration id, and created with the origin when the integration has none.
 var awsLogGroupPolicyRouterCases = []routerCase{
 	{
 		name:   "id hit",
@@ -421,9 +419,16 @@ var awsLogGroupPolicyRouterCases = []routerCase{
 		want:   []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
 	},
 	{
-		name:   "no policy yet",
-		labels: map[string]string{"dash0.com/id": awsIntegrationID, "dash0.com/origin": "o"},
-		want:   []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+		name:         "no policy yet, origin in the document",
+		labels:       map[string]string{"dash0.com/id": awsIntegrationID, "dash0.com/origin": "o"},
+		want:         []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+		createOrigin: "o",
+	},
+	{
+		name:         "no policy yet, no origin in the document",
+		labels:       map[string]string{"dash0.com/id": awsIntegrationID},
+		want:         []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+		createOrigin: inferredKey,
 	},
 	{
 		name:    "id with a differing stored origin",
@@ -571,8 +576,6 @@ func runRouterCase(t *testing.T, kind string, spec routedKind, tc routerCase) {
 		bodyOrigin := labelOf(t, r.body, spec, "dash0.com/origin")
 		storedOrigin, update := stored[key]
 		switch {
-		case spec.sendsNoOrigin:
-			assert.Empty(t, bodyOrigin, "this kind never sends the origin")
 		case spec.originIsID:
 			assert.Empty(t, bodyOrigin, "the path carries the origin, and the labels belong to the alerts")
 		case update && storedOrigin == key && keepsOriginOnUpdateAtOrigin[kind]:
@@ -613,8 +616,8 @@ var routedUpdateCommands = map[string]routedUpdateCommand{
 	"prometheusrule":                   {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
 	"dataset":                          {datasets.NewDatasetsCmd, []string{"-X", "datasets", "update"}},
 	"awsmetricscrapeconfig":            {awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}},
-	"darkplanerepositorysettings":      {automerge.NewAutoMergeCmd, []string{"-X", "automerge", "settings", "update"}},
 	"awsloggroupinstrumentationpolicy": {awsloggrouppolicies.NewAwsLogGroupPoliciesCmd, []string{"-X", "aws-log-group-policies", "update"}},
+	"darkplanerepositorysettings":      {automerge.NewAutoMergeCmd, []string{"-X", "automerge", "settings", "update"}},
 	// A variant whose writes go to another endpoint has its own command.
 	"prometheusrule/recording": {recordingrules.NewRecordingRulesCmd, []string{"recording-rules", "update"}},
 }

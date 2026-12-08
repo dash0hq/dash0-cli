@@ -28,8 +28,10 @@ func newUpdateCmd() *cobra.Command {
 with the policy in a YAML or JSON file, and recreate a deleted one. Use '-f -'
 to read from stdin.
 
-The whole policy is replaced, and the file wins over any change made since it
-was exported: the CLI does not send the dash0.com/version revision.
+The whole policy is replaced, including any change made since the file was
+exported; a dash0.com/version in the file is ignored. The write expects the
+revision the CLI reads just before it, so a policy that changes in between
+fails and the command must be re-run.
 
 When the positional argument is omitted, the integration id is taken from the
 document's 'dash0.com/id' label. When it is given, it must match that label.
@@ -89,7 +91,7 @@ func runUpdate(ctx context.Context, args []string, flags *updateFlags) error {
 	if flags.DryRun {
 		plan, err := asset.PlanAwsLogGroupPolicy(ctx, apiClient, policy, integrationID)
 		if err != nil {
-			return client.HandleAPIError(err, errorContext(integrationID))
+			return client.HandleAPIError(err, integrationErrorContext(integrationID))
 		}
 		if plan.Before == nil {
 			fmt.Printf("%s of integration %q would be created\n", displayKind, integrationID)
@@ -100,7 +102,7 @@ func runUpdate(ctx context.Context, args []string, flags *updateFlags) error {
 
 	result, err := asset.ImportAwsLogGroupPolicy(ctx, apiClient, policy, integrationID)
 	if err != nil {
-		return client.HandleAPIError(err, errorContext(integrationID))
+		return client.HandleAPIError(err, integrationErrorContext(integrationID))
 	}
 	if result.Before == nil {
 		fmt.Printf("%s of integration %q %s\n", displayKind, integrationID, result.Action)

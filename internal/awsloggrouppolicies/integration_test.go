@@ -28,7 +28,8 @@ const (
 	fixtureActive       = "awsloggrouppolicies/get_active.json"
 	fixtureDeleted      = "awsloggrouppolicies/get_deleted.json"
 	fixtureNotFound     = "awsloggrouppolicies/error_not_found.json"
-	fixtureUnauthorized = "awsmetricscrapeconfigs/error_unauthorized.json"
+	fixtureUnauthorized = "awsloggrouppolicies/error_unauthorized.json"
+	fixtureSuperseded   = "awsloggrouppolicies/error_superseded.json"
 
 	policyYAML = `apiVersion: dash0.com/v1alpha1
 kind: Dash0AwsLogGroupInstrumentationPolicy
@@ -175,9 +176,7 @@ func TestGet_Unauthorized(t *testing.T) {
 	require.Error(t, err)
 }
 
-// The CLI sends no metadata: no version, so the file wins over concurrent
-// edits, and no origin, so it never conflicts with the owner's origin.
-func TestUpdate_SendsSpecOnlyAndCreates(t *testing.T) {
+func TestUpdate_CreateSendsOriginAndRevisionZero(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	server := newServer(t)
 	server.On(http.MethodGet, apiPath, respond(http.StatusNotFound, fixtureNotFound))
@@ -193,7 +192,10 @@ func TestUpdate_SendsSpecOnlyAndCreates(t *testing.T) {
 	require.Len(t, puts, 1)
 	var sent map[string]any
 	require.NoError(t, json.Unmarshal(puts[0].Body, &sent))
-	assert.Equal(t, map[string]any{}, sent["metadata"], "the CLI must not send labels, version, or origin")
+	assert.Equal(t, map[string]any{"labels": map[string]any{
+		"dash0.com/origin":  "dash0-cli_4e71485746a455ba40ef4c1ebdf6ac09",
+		"dash0.com/version": "0",
+	}}, sent["metadata"])
 	spec := sent["spec"].(map[string]any)
 	assert.Len(t, spec["rules"], 2)
 }
@@ -208,6 +210,75 @@ func TestUpdate_DeletedPolicyIsRecreated(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "created")
+}
+
+func TestUpdate_ExpectsTheRevisionItRead(t *testing.T) {
+	cases := map[string]struct {
+		stored       string
+		wantRevision string
+		wantOrigin   bool
+	}{
+		"active policy":  {stored: fixtureActive, wantRevision: "3"},
+		"deleted policy": {stored: fixtureDeleted, wantRevision: "4", wantOrigin: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+			server := newServer(t)
+			server.On(http.MethodGet, apiPath, respond(http.StatusOK, tc.stored))
+			server.On(http.MethodPut, apiPath, respond(http.StatusOK, fixtureActive))
+			doc := strings.Replace(policyYAML, "dash0.com/id: "+integrationID, "dash0.com/id: "+integrationID+"\n    dash0.com/version: \"1\"", 1)
+
+			_, _, err := runCmd(t, server.URL, "update", "-f", writeYAML(t, doc))
+
+			require.NoError(t, err)
+			puts := requestsFor(server, http.MethodPut)
+			require.Len(t, puts, 1)
+			var sent dash0api.AwsLogGroupInstrumentationPolicy
+			require.NoError(t, json.Unmarshal(puts[0].Body, &sent))
+			require.NotNil(t, sent.Metadata.Labels)
+			require.NotNil(t, sent.Metadata.Labels.Dash0Comversion)
+			assert.Equal(t, tc.wantRevision, *sent.Metadata.Labels.Dash0Comversion, "the file's version is ignored")
+			assert.Equal(t, tc.wantOrigin, sent.Metadata.Labels.Dash0Comorigin != nil, "only a create sends the origin")
+		})
+	}
+}
+
+func TestUpdate_SupersededRevisionAsksToRerun(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureActive))
+	server.On(http.MethodPut, apiPath, respond(http.StatusBadRequest, fixtureSuperseded))
+
+	_, _, err := runCmd(t, server.URL, "update", "-f", writeYAML(t, policyYAML))
+
+	require.Error(t, err)
+	assert.Equal(t, `AWS log-group policy of integration "`+integrationID+`" changed since it was read; re-run the command`, err.Error())
+}
+
+func TestUpdate_UnknownIntegrationReportsTheIntegration(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusNotFound, fixtureNotFound))
+	server.On(http.MethodPut, apiPath, respond(http.StatusNotFound, fixtureNotFound))
+
+	_, _, err := runCmd(t, server.URL, "update", "-f", writeYAML(t, policyYAML))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `AWS integration "`+integrationID+`" not found`)
+}
+
+func TestUpdate_WarnsAboutIgnoredMetadata(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureActive))
+	server.On(http.MethodPut, apiPath, respond(http.StatusOK, fixtureActive))
+	doc := strings.Replace(policyYAML, "dash0.com/id: "+integrationID, "dash0.com/id: "+integrationID+"\n    team: platform\n  annotations:\n    owner: alice", 1)
+
+	_, stderr, err := runCmd(t, server.URL, "update", "-f", writeYAML(t, doc))
+
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `warning: the Dash0 API ignores metadata.annotations["owner"], metadata.labels["team"] on an AWS log-group policy; only spec is stored`)
 }
 
 func TestUpdate_ExportedPolicyReappliesWithoutDiff(t *testing.T) {
@@ -292,6 +363,7 @@ func TestUpdate_PositionalIDMustMatchFile(t *testing.T) {
 func TestDelete_DefaultKeepsForwarding(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureActive))
 	server.On(http.MethodDelete, apiPath, respond(http.StatusOK, fixtureDeleted))
 
 	stdout, _, err := runCmd(t, server.URL, "delete", integrationID, "--force")
@@ -300,12 +372,13 @@ func TestDelete_DefaultKeepsForwarding(t *testing.T) {
 	assert.Contains(t, stdout, "its log groups keep forwarding")
 	deletes := requestsFor(server, http.MethodDelete)
 	require.Len(t, deletes, 1)
-	assert.Equal(t, "disposition=keep", deletes[0].Query)
+	assert.Equal(t, "disposition=keep&expectedRevision=3", deletes[0].Query)
 }
 
 func TestDelete_RemoveForwardingSendsRemove(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureActive))
 	server.On(http.MethodDelete, apiPath, respond(http.StatusOK, fixtureDeleted))
 
 	stdout, _, err := runCmd(t, server.URL, "delete", integrationID, "--force", "--remove-forwarding")
@@ -314,7 +387,7 @@ func TestDelete_RemoveForwardingSendsRemove(t *testing.T) {
 	assert.Contains(t, stdout, "forwarding is being removed")
 	deletes := requestsFor(server, http.MethodDelete)
 	require.Len(t, deletes, 1)
-	assert.Equal(t, "disposition=remove", deletes[0].Query)
+	assert.Equal(t, "disposition=remove&expectedRevision=3", deletes[0].Query)
 }
 
 func TestDelete_AgentModeRemoveForwardingRequiresForce(t *testing.T) {
@@ -323,6 +396,7 @@ func TestDelete_AgentModeRemoveForwardingRequiresForce(t *testing.T) {
 	agentmode.Enabled = true
 	t.Cleanup(func() { agentmode.Enabled = prev })
 	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureActive))
 	server.On(http.MethodDelete, apiPath, respond(http.StatusOK, fixtureDeleted))
 
 	_, _, err := runCmd(t, server.URL, "delete", integrationID, "--remove-forwarding")
@@ -336,7 +410,7 @@ func TestDelete_AgentModeRemoveForwardingRequiresForce(t *testing.T) {
 	require.NoError(t, err, "a delete that keeps forwarding is auto-confirmed like other deletes")
 	deletes := requestsFor(server, http.MethodDelete)
 	require.Len(t, deletes, 1)
-	assert.Equal(t, "disposition=keep", deletes[0].Query)
+	assert.Equal(t, "disposition=keep&expectedRevision=3", deletes[0].Query)
 }
 
 func TestDelete_PromptNamesRemoval(t *testing.T) {
@@ -355,11 +429,38 @@ func TestDelete_PromptNamesRemoval(t *testing.T) {
 func TestDelete_ForceAlreadyGone(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	server := newServer(t)
-	server.On(http.MethodDelete, apiPath, respond(http.StatusNotFound, fixtureNotFound))
+	server.On(http.MethodGet, apiPath, respond(http.StatusNotFound, fixtureNotFound))
 
 	stdout, stderr, err := runCmd(t, server.URL, "delete", integrationID, "--force")
 
 	require.NoError(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "was already deleted")
+	assert.Empty(t, requestsFor(server, http.MethodDelete))
+}
+
+// A second delete would replace the first one's disposition, turning a pending remove into a keep.
+func TestDelete_AlreadyDeletedSendsNoDelete(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureDeleted))
+
+	stdout, stderr, err := runCmd(t, server.URL, "delete", integrationID, "--force")
+
+	require.NoError(t, err)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, `AWS log-group policy "`+integrationID+`" was already deleted`)
+	assert.Empty(t, requestsFor(server, http.MethodDelete))
+}
+
+func TestDelete_SupersededRevisionAsksToRerun(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := newServer(t)
+	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureActive))
+	server.On(http.MethodDelete, apiPath, respond(http.StatusBadRequest, fixtureSuperseded))
+
+	_, _, err := runCmd(t, server.URL, "delete", integrationID, "--force")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed since it was read; re-run the command")
 }

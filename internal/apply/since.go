@@ -272,7 +272,7 @@ func deleteAssetByKindAndIdentifier(ctx context.Context, apiClient dash0api.Clie
 	case "awsloggroupinstrumentationpolicy":
 		// Always keep forwarding: removing subscription filters needs explicit
 		// consent, which only `aws-log-group-policies delete --remove-forwarding` gives.
-		_, err = apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, identifier, dash0api.AwsLogGroupPolicyDispositionKeep, nil)
+		softDeleted, err = asset.DeleteAwsLogGroupPolicy(ctx, apiClient, identifier, dash0api.AwsLogGroupPolicyDispositionKeep)
 	case "darkplanerepositorysettings":
 		// Resets the settings to the defaults and keeps the repository and its
 		// version history. A slug AutoMerge no longer observes is a 404, so it

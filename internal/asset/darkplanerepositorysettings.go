@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -97,7 +96,7 @@ func ParseDarkplaneRepositorySettings(raw []byte) (*dash0api.RepositorySettingsD
 	settings.Kind = dash0api.RepositorySettingsDefinitionKind(DarkplaneRepositorySettingsKind)
 	settings.UsesDefaultCriteria = nil
 
-	warnings := darkplaneRepositorySettingsMetadataWarnings(doc.Metadata)
+	warnings := metadataWarnings(doc.Metadata, darkplaneRepositorySettingsMetadataKeys, "on AutoMerge settings; only spec and the dash0.com/version label are read")
 	rules, protectedPaths, folded := protectedPathFields(spec.PathRules, spec.ProtectedPaths)
 	if len(folded) > 0 {
 		warnings = append(warnings, fmt.Sprintf(
@@ -109,34 +108,6 @@ func ParseDarkplaneRepositorySettings(raw []byte) (*dash0api.RepositorySettingsD
 	settings.Spec = spec
 
 	return &settings, warnings, nil
-}
-
-func darkplaneRepositorySettingsMetadataWarnings(metadata map[string]json.RawMessage) []string {
-	var ignored []string
-	for field, value := range metadata {
-		if field == "name" {
-			continue
-		}
-		allowed, known := darkplaneRepositorySettingsMetadataKeys[field]
-		if !known {
-			ignored = append(ignored, "metadata."+field)
-			continue
-		}
-		var entries map[string]json.RawMessage
-		if json.Unmarshal(value, &entries) != nil {
-			continue // a non-map value already failed the typed decode
-		}
-		for key := range entries {
-			if !allowed[key] {
-				ignored = append(ignored, fmt.Sprintf("metadata.%s[%q]", field, key))
-			}
-		}
-	}
-	if len(ignored) == 0 {
-		return nil
-	}
-	sort.Strings(ignored)
-	return []string{fmt.Sprintf("the Dash0 API ignores %s on AutoMerge settings; only spec and the dash0.com/version label are read", strings.Join(ignored, ", "))}
 }
 
 // protectedPathFields returns the path rules and the deprecated protectedPaths to write, the same

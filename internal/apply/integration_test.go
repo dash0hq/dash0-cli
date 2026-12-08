@@ -4482,9 +4482,7 @@ const (
 	awsLogGroupPolicyDoc     = "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsLogGroupInstrumentationPolicy\nmetadata:\n  labels:\n    dash0.com/id: " + awsScrapeIntegrationID + "\nspec:\n  rules:\n    - conditions:\n        - key: dash0.cloud.tags.team\n          operator: is\n          value: checkout\n"
 )
 
-// apply sends the spec only: without dash0.com/version the file wins over
-// concurrent edits, and without dash0.com/origin it never hits an origin conflict.
-func TestApply_AwsLogGroupPolicy_PutsSpecOnlyByIntegrationID(t *testing.T) {
+func TestApply_AwsLogGroupPolicy_CreatesByIntegrationIDWithOriginAndRevisionZero(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	yamlFile := filepath.Join(t.TempDir(), "policy.yaml")
 	require.NoError(t, os.WriteFile(yamlFile, []byte(awsLogGroupPolicyDoc), 0644))
@@ -4502,7 +4500,11 @@ func TestApply_AwsLogGroupPolicy_PutsSpecOnlyByIntegrationID(t *testing.T) {
 	assert.Empty(t, put.Query, "the policy is organization-level, so no dataset is sent")
 	var sent dash0api.AwsLogGroupInstrumentationPolicy
 	require.NoError(t, json.Unmarshal(put.Body, &sent))
-	assert.Nil(t, sent.Metadata.Labels, "the CLI must not send a version or an origin")
+	require.NotNil(t, sent.Metadata.Labels)
+	assert.Equal(t, asset.AwsLogGroupPolicyIdentity(&sent, awsScrapeIntegrationID).Inferred, dash0api.GetAwsLogGroupInstrumentationPolicyOrigin(&sent))
+	revision, ok := dash0api.GetAwsLogGroupInstrumentationPolicyRevision(&sent)
+	require.True(t, ok)
+	assert.Zero(t, revision, "a create expects no policy")
 	require.Len(t, sent.Spec.Rules, 1)
 }
 

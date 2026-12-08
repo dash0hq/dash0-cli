@@ -2,18 +2,16 @@ package awsloggrouppolicies
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal"
-	"github.com/dash0hq/dash0-cli/internal/agentmode"
 	"github.com/dash0hq/dash0-cli/internal/client"
 	"github.com/dash0hq/dash0-cli/internal/experimental"
+	"github.com/dash0hq/dash0-cli/internal/output"
 	"github.com/spf13/cobra"
-	sigsyaml "sigs.k8s.io/yaml"
 )
 
 type getFlags struct {
@@ -57,52 +55,25 @@ The YAML output can be edited and passed back to 'update -f' or 'apply -f'.` + i
 }
 
 func runGet(ctx context.Context, integrationID string, flags *getFlags) error {
-	format, err := parseGetFormat(flags.Output)
+	format, err := output.ParseFormat(flags.Output)
 	if err != nil {
 		return err
 	}
-
 	apiClient, err := client.NewClientFromContext(ctx, flags.ApiUrl, flags.AuthToken)
 	if err != nil {
 		return err
 	}
-
 	policy, err := apiClient.GetAwsLogGroupInstrumentationPolicy(ctx, integrationID)
 	if err != nil {
 		return client.HandleAPIError(err, errorContext(integrationID))
 	}
 
 	switch format {
-	case "json":
-		encoder := json.NewEncoder(os.Stdout)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(policy)
-	case "yaml":
-		data, err := sigsyaml.Marshal(policy)
-		if err != nil {
-			return fmt.Errorf("failed to marshal AWS log-group policy as YAML: %w", err)
-		}
-		fmt.Print(string(data))
-		return nil
+	case output.FormatJSON, output.FormatYAML:
+		return output.NewFormatter(format, os.Stdout).Print(policy)
 	default:
 		printSummary(policy)
 		return nil
-	}
-}
-
-func parseGetFormat(s string) (string, error) {
-	switch strings.ToLower(s) {
-	case "":
-		if agentmode.Enabled {
-			return "json", nil
-		}
-		return "table", nil
-	case "table", "json":
-		return strings.ToLower(s), nil
-	case "yaml", "yml":
-		return "yaml", nil
-	default:
-		return "", fmt.Errorf("unknown output format: %s (valid formats: table, json, yaml)", s)
 	}
 }
 
