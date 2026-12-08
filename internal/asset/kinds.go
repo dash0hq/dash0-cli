@@ -82,6 +82,8 @@ func init() {
 			apply: applyPrometheusRule,
 			plan:  previewPrometheusRule,
 		},
+		// A surviving PrometheusRule CRD whose recording rules disappeared. The
+		// whole-CRD delete in internal/apply calls this endpoint on its own.
 		"recordingrule": {displayName: "Recording rule", delete: recordingRuleDelete},
 		"syntheticcheck": {
 			displayName: "Synthetic check",
@@ -237,6 +239,9 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0TimeSeriesAggregation", ImportResult: result}}, nil
 			},
 			plan: previewTimeSeriesAggregation,
+			// The API returns 204 for an absent aggregation, so only the
+			// cross-dataset 400 needs WrongDataset: the aggregation exists in another
+			// dataset, and reporting it as already gone would be wrong.
 			delete: &DeleteBehavior{
 				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
 					stored, err := apiClient.GetTimeSeriesAggregation(ctx, key, dataset)
@@ -303,6 +308,9 @@ func init() {
 			},
 			plan:         previewSamplingRule,
 			idOnlyDelete: idOnlyDelete("sampling rule", "a sampling rule", "sampling rules", SamplingRuleUsesOrigin),
+			// The delete is permanent, and a missing rule answers 200. The GET honors
+			// the dataset, so a rule in another dataset fails it with the
+			// cross-dataset 400 that WrongDataset explains.
 			delete: &DeleteBehavior{
 				Read: func(ctx context.Context, apiClient dash0api.Client, key string, dataset *string) (bool, error) {
 					_, err := apiClient.GetSamplingRule(ctx, key, dataset)
@@ -403,6 +411,8 @@ func init() {
 				return []AppliedAsset{{Kind: "Dash0Dataset", ImportResult: result}}, nil
 			},
 			plan: previewDataset,
+			// A soft delete: Dash0 keeps the dataset and its assets for 30 days.
+			// The same path as `datasets delete`, with no read first.
 			delete: &DeleteBehavior{
 				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
 					return apiClient.DeleteDataset(ctx, key)
@@ -461,6 +471,8 @@ func init() {
 				return []AppliedAsset{{Kind: AwsMetricScrapeConfigKind, ImportResult: result}}, nil
 			},
 			plan: previewAwsMetricScrapeConfig,
+			// Clears the integration's scrape config and keeps the integration, the
+			// same call as `aws-metric-scrape-configs delete`.
 			delete: &DeleteBehavior{
 				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
 					return apiClient.DeleteAwsMetricScrapeConfig(ctx, key)
