@@ -39,7 +39,7 @@ Output formats are `table`, `json`, and `csv`.
 **Send commands** transmit data to Dash0 and require `otlp-url` (not `api-url`).
 `logs send` and `spans send` send telemetry via OTLP and use repeatable attribute flags (`--resource-attribute`, `--scope-attribute`, and a signal-specific attribute flag); `debuginfo upload` uploads debug information to the Dash0 debuginfo gRPC service instead.
 
-**Organizational commands** manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AWS metric scrape configs) scoped to the organization, not to a dataset.
+**Organizational commands** manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AutoMerge settings, AWS metric scrape configs, AWS log-group policies) scoped to the organization, not to a dataset.
 They use flag-based input (no `-f`, no `--dry-run`) and are all experimental.
 Notification channels, datasets, auth tokens, Agent0 skills, and AWS metric scrape configs are exceptions: they use file-based input (`-f`) and support `--dry-run`, but are still organization-level (no `--dataset`).
 Notification channels, datasets, Agent0 skills, and AWS metric scrape configs are also wired into `apply`; auth tokens are not, because `apply` has no safe place to deliver a new token's secret.
@@ -2446,6 +2446,8 @@ spec:
 `dash0.com/id` is the id of the AWS integration and is required.
 `spec.namespaces` is the complete list of CloudWatch namespaces to scrape: a namespace that is not listed is not scraped, and `namespaces: []` stops all scraping.
 Each namespace takes an optional `filter`, and `spec` takes an optional `integrationFilter`; both are lists of filter criteria (`key`, `operator`, `value`).
+`metadata.name` is the integration's name: `get` exports it, and the API ignores it on write.
+The API returns namespaces and metrics sorted, and the diff ignores their order.
 
 AWS log-group policy (organization-level, no `--dataset`, requires `--experimental` for the `aws-log-group-policies` commands):
 
@@ -2477,8 +2479,6 @@ A condition's `key` is a log-group tag written as `dash0.cloud.tags.<tag name>`.
 `is_one_of` takes `values`, `is_set` takes no operand, and the others take `value`.
 `spec.onNoLongerMatching` decides what happens to a log group that stops matching: `keep` (the default) keeps forwarding it, and `remove` removes its subscription filter.
 Log groups selected by hand keep forwarding regardless of the policy.
-`metadata.name` is the integration's name: `get` exports it, and the API ignores it on write.
-The API returns namespaces and metrics sorted, and the diff ignores their order.
 
 Mixed PrometheusRule (one alerting rule and one recording rule in the same CRD):
 
@@ -4390,7 +4390,7 @@ To use a specific Dash0 profile for that context, add `--profile <profile>` befo
 
 ## Organizational commands
 
-Organizational commands manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AWS metric scrape configs) that are scoped to the organization, not to a dataset.
+Organizational commands manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AutoMerge settings, AWS metric scrape configs, AWS log-group policies) that are scoped to the organization, not to a dataset.
 They share a common set of characteristics:
 - No `--dataset` flag.
 - All are experimental and require the `-X` flag.
@@ -5228,6 +5228,7 @@ Delete the log-group instrumentation policy of an AWS integration.
 The integration itself is kept.
 By default the log groups the policy forwards keep forwarding.
 With `--remove-forwarding`, Dash0 removes their subscription filters, and the confirmation prompt says so.
+In agent mode, `--remove-forwarding` requires an explicit `--force` and otherwise refuses before any API call; a delete that keeps forwarding is confirmed automatically, as other deletes are.
 Log groups selected by hand keep forwarding either way.
 Prompts for confirmation unless `--force` is passed.
 With `--force`, a policy that does not exist counts as deleted.

@@ -62,6 +62,12 @@ func runDelete(ctx context.Context, integrationID string, flags *deleteFlags) er
 	disposition := dash0api.AwsLogGroupPolicyDispositionKeep
 	prompt := fmt.Sprintf("Are you sure you want to delete the AWS log-group policy of integration %q? Its log groups keep forwarding. [y/N]: ", integrationID)
 	if flags.RemoveForwarding {
+		// Removing forwarding is the consent the API asks for, so an agent must give it with --force.
+		if err := confirmation.RequireForceInAgentMode(flags.Force, "dash0 aws-log-group-policies delete --remove-forwarding", fmt.Sprintf(
+			"re-run with `dash0 -X aws-log-group-policies delete %s --remove-forwarding --force` to confirm, or drop --remove-forwarding to keep its log groups forwarding", integrationID,
+		)); err != nil {
+			return err
+		}
 		disposition = dash0api.AwsLogGroupPolicyDispositionRemove
 		prompt = fmt.Sprintf("Are you sure you want to delete the AWS log-group policy of integration %q and remove forwarding from every log group it matched? [y/N]: ", integrationID)
 	}

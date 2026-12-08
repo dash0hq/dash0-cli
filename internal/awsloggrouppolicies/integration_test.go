@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
+	"github.com/dash0hq/dash0-cli/internal/agentmode"
 	"github.com/dash0hq/dash0-cli/internal/confirmation"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/spf13/cobra"
@@ -314,6 +315,28 @@ func TestDelete_RemoveForwardingSendsRemove(t *testing.T) {
 	deletes := requestsFor(server, http.MethodDelete)
 	require.Len(t, deletes, 1)
 	assert.Equal(t, "disposition=remove", deletes[0].Query)
+}
+
+func TestDelete_AgentModeRemoveForwardingRequiresForce(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	prev := agentmode.Enabled
+	agentmode.Enabled = true
+	t.Cleanup(func() { agentmode.Enabled = prev })
+	server := newServer(t)
+	server.On(http.MethodDelete, apiPath, respond(http.StatusOK, fixtureDeleted))
+
+	_, _, err := runCmd(t, server.URL, "delete", integrationID, "--remove-forwarding")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requires --force when run in agent mode")
+	assert.Empty(t, server.Requests())
+
+	_, _, err = runCmd(t, server.URL, "delete", integrationID)
+
+	require.NoError(t, err, "a delete that keeps forwarding is auto-confirmed like other deletes")
+	deletes := requestsFor(server, http.MethodDelete)
+	require.Len(t, deletes, 1)
+	assert.Equal(t, "disposition=keep", deletes[0].Query)
 }
 
 func TestDelete_PromptNamesRemoval(t *testing.T) {

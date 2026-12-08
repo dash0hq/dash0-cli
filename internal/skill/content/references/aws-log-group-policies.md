@@ -81,6 +81,7 @@ Delete the log-group instrumentation policy of an AWS integration.
 The integration itself is kept.
 By default the log groups the policy forwards keep forwarding.
 With `--remove-forwarding`, Dash0 removes their subscription filters, and the confirmation prompt says so.
+In agent mode, `--remove-forwarding` requires an explicit `--force` and otherwise refuses before any API call; a delete that keeps forwarding is confirmed automatically, as other deletes are.
 Log groups selected by hand keep forwarding either way.
 Prompts for confirmation unless `--force` is passed.
 With `--force`, a policy that does not exist counts as deleted.
