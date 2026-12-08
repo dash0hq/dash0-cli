@@ -131,6 +131,7 @@ func marshalForDiff(asset any) (string, error) {
 		// instead of "no changes". Stripping both sides makes the comparison
 		// reflect only the user-authored document.
 		dash0api.StripSLOServerFields(&s)
+		ClearUpdateOrigin(&s)
 		stripped = &s
 	case *dash0api.GenerativeAiEvaluationDefinition:
 		var e dash0api.GenerativeAiEvaluationDefinition
@@ -155,31 +156,54 @@ func marshalForDiff(asset any) (string, error) {
 		// here is the origin, so a hand-authored file never carries an id, and
 		// keeping it would show up as a phantom removal in `update --dry-run`.
 		dash0api.ClearTimeSeriesAggregationID(&a)
+		ClearUpdateOrigin(&a)
 		stripped = &a
 	case *dash0api.SignalToMetricsDefinition:
 		var r dash0api.SignalToMetricsDefinition
 		if err := dash0yaml.Unmarshal(jsonBytes, &r); err != nil {
 			return "", fmt.Errorf("failed to unmarshal signal-to-metrics rule: %w", err)
 		}
-		// The strip drops the version, timestamps, dataset, and origin, which
-		// the server sets on every write. It keeps the id on purpose, so clear
-		// it too: a hand-written document upserted by origin carries no id, and
-		// keeping it would show up as a phantom removal in the diff.
+		// The strip drops the version, timestamps, and dataset, which the
+		// server sets on every write, and the body never carries the origin.
+		// The strip keeps the id on purpose, so clear it too: a hand-written
+		// document upserted by origin carries no id, and keeping it would show
+		// up as a phantom removal in the diff.
 		dash0api.StripSignalToMetricsServerFields(&r)
 		dash0api.ClearSignalToMetricsID(&r)
+		ClearUpdateOrigin(&r)
 		stripped = &r
 	case *dash0api.SamplingDefinition:
 		var r dash0api.SamplingDefinition
 		if err := dash0yaml.Unmarshal(jsonBytes, &r); err != nil {
 			return "", fmt.Errorf("failed to unmarshal sampling rule: %w", err)
 		}
-		// The strip drops the version, source, dataset, and origin labels,
-		// which the server sets on every write. It keeps the id on purpose, so
-		// clear it too: a document upserted by origin carries no id, and keeping
-		// it would show up as a phantom removal in the diff.
+		// The strip drops the version, source, and dataset labels, which the
+		// server sets on every write, and the body never carries the origin.
+		// The strip keeps the id on purpose, so clear it too: a document
+		// upserted by origin carries no id, and keeping it would show up as a
+		// phantom removal in the diff.
 		dash0api.StripSamplingRuleServerFields(&r)
 		dash0api.ClearSamplingRuleID(&r)
+		ClearUpdateOrigin(&r)
 		stripped = &r
+	case *dash0api.TelemetryTransformationRuleDefinition:
+		rule, err := ParseTelemetryTransformationRule(jsonBytes)
+		if err != nil {
+			return "", err
+		}
+		rule.Metadata.Labels = nil
+		rule.Metadata.Annotations = nil
+		if rule.Spec.Priority == nil {
+			priority := 200
+			rule.Spec.Priority = &priority
+		}
+		if rule.Spec.Conditions != nil && len(*rule.Spec.Conditions) == 0 {
+			rule.Spec.Conditions = nil
+		}
+		if rule.Spec.Examples != nil && len(*rule.Spec.Examples) == 0 {
+			rule.Spec.Examples = nil
+		}
+		stripped = rule
 	case *dash0api.AwsMetricScrapeConfigDefinition:
 		var c dash0api.AwsMetricScrapeConfigDefinition
 		if err := dash0yaml.Unmarshal(jsonBytes, &c); err != nil {
@@ -194,6 +218,13 @@ func marshalForDiff(asset any) (string, error) {
 		}
 		normalizeAwsLogGroupPolicyForDiff(&p)
 		stripped = &p
+	case *dash0api.RepositorySettingsDefinition:
+		// Only the spec is written; the server sets the metadata and bumps the version on every write.
+		var s dash0api.RepositorySettingsDefinition
+		if err := dash0yaml.Unmarshal(jsonBytes, &s); err != nil {
+			return "", fmt.Errorf("failed to unmarshal AutoMerge settings: %w", err)
+		}
+		stripped = &s.Spec
 	case *dash0api.AuthTokenDefinition, *dash0api.AuthTokenResponseDefinition:
 		// Decoding into the request type drops spec.token, so a diff can never
 		// show the secret, even if a caller passes a response that still holds it.
@@ -358,6 +389,7 @@ func writeColorizedDiff(w io.Writer, text string) error {
 const (
 	notificationChannelDefaultFrequency  = "10m0s"
 	timeSeriesAggregationDefaultPriority = 2
+	defaultGaugeAggregation              = dash0api.TimeSeriesAggregationGaugeAggregationLast
 )
 
 // withOmittedFieldsAsStored returns after with each field it leaves out set to
@@ -380,12 +412,28 @@ func withOmittedFieldsAsStored(before, after any) any {
 		return &withDefault
 	case *dash0api.TimeSeriesAggregationDefinition:
 		aggregation, ok := after.(*dash0api.TimeSeriesAggregationDefinition)
-		if !ok || aggregation == nil || stored == nil || stored.Spec.Priority == nil || aggregation.Spec.Priority != nil {
+		if !ok || aggregation == nil || stored == nil {
 			return after
 		}
 		withDefault := *aggregation
-		priority := timeSeriesAggregationDefaultPriority
-		withDefault.Spec.Priority = &priority
+		if stored.Spec.Priority != nil && aggregation.Spec.Priority == nil {
+			priority := timeSeriesAggregationDefaultPriority
+			withDefault.Spec.Priority = &priority
+		}
+		if stored.Spec.GaugeAggregation != nil && aggregation.Spec.GaugeAggregation == nil {
+			gaugeAggregation := defaultGaugeAggregation
+			withDefault.Spec.GaugeAggregation = &gaugeAggregation
+		}
+		return &withDefault
+	case *dash0api.SignalToMetricsDefinition:
+		rule, ok := after.(*dash0api.SignalToMetricsDefinition)
+		if !ok || rule == nil || stored == nil || stored.Spec.Output.GaugeAggregation == nil || rule.Spec.Output.GaugeAggregation != nil ||
+			rule.Spec.Output.Type == nil || *rule.Spec.Output.Type != dash0api.SignalToMetricsOutputTypeGauge {
+			return after
+		}
+		withDefault := *rule
+		gaugeAggregation := defaultGaugeAggregation
+		withDefault.Spec.Output.GaugeAggregation = &gaugeAggregation
 		return &withDefault
 	case *dash0api.SkillDefinition:
 		return withStoredSkillDefaultEnabled(stored, after)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/dash0hq/dash0-cli/internal/agent0"
 	"github.com/dash0hq/dash0-cli/internal/asset"
+	"github.com/dash0hq/dash0-cli/internal/automerge"
 	"github.com/dash0hq/dash0-cli/internal/awsloggrouppolicies"
 	"github.com/dash0hq/dash0-cli/internal/awsmetricscrapeconfigs"
 	"github.com/dash0hq/dash0-cli/internal/checkrules"
@@ -33,6 +34,7 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/spamfilters"
 	"github.com/dash0hq/dash0-cli/internal/syntheticchecks"
 	"github.com/dash0hq/dash0-cli/internal/teams"
+	"github.com/dash0hq/dash0-cli/internal/telemetrytransformationrules"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/dash0hq/dash0-cli/internal/timeseriesaggregations"
 	"github.com/dash0hq/dash0-cli/internal/views"
@@ -76,6 +78,11 @@ type routedKind struct {
 	storedID string
 	// sendsNoOrigin kinds never send dash0.com/origin, not even on a create.
 	sendsNoOrigin bool
+	// keySuffix follows the key in the asset's path, as /settings does for a
+	// repository's AutoMerge settings.
+	keySuffix string
+	// noOrigin kinds have no origin, so the stored-origin check does not apply.
+	noOrigin bool
 }
 
 var routedKinds = map[string]routedKind{
@@ -134,6 +141,13 @@ var routedKinds = map[string]routedKind{
 		path: "/api/sampling-rules", fixture: "samplingrules/get_success.json", originInPath: true,
 		document: func(labels string) string {
 			return "kind: Dash0Sampling\nmetadata:\n  name: checkout\n" + labels + "spec:\n  display:\n    name: Shown in the UI\n  enabled: false\n  conditions:\n    kind: error\n    spec: {}\n"
+		},
+	},
+	"telemetrytransformationrule": {
+		path: "/api/telemetry-transformation-rules", fixture: "telemetrytransformationrules/get_success.json", originInPath: true,
+		document: func(labels string) string {
+			return "kind: Dash0TelemetryTransformationRule\nmetadata:\n  name: checkout\n" + labels +
+				"spec:\n  enabled: true\n  signal: logs\n  context: log\n  transformations:\n    - name: normalize\n      statements:\n        - 'set(severity_text, \"INFO\")'\n"
 		},
 	},
 	"skill": {
@@ -208,6 +222,18 @@ var routedKinds = map[string]routedKind{
 		cases: awsLogGroupPolicyRouterCases,
 		document: func(labels string) string {
 			return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsLogGroupInstrumentationPolicy\nmetadata:\n" + labels + "spec:\n  rules: []\n"
+		},
+	},
+	"darkplanerepositorysettings": {
+		// The repository id, or the slug it resolves to, is the only key. The
+		// CLI cannot add a repository, and the settings have no origin.
+		path: "/api/darkplane/repositories", keySuffix: "/settings", fixture: "automerge/get_settings.json",
+		putFixture: "automerge/put_settings.json", orgLevel: true, noOrigin: true,
+		cases: darkplaneRepositorySettingsRouterCases,
+		document: func(labels string) string {
+			return "apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n" + labels +
+				"spec:\n  botMode: auto_approve\n  triggerMode: auto\n  waitForChecks: true\n  softThreshold: 75\n  softRiskCriteria: []\n" +
+				"  pathRules:\n  - level: protected\n    paths: [\"deploy/**\"]\n"
 		},
 	},
 	"spamfilter": {
@@ -413,6 +439,37 @@ var awsLogGroupPolicyRouterCases = []routerCase{
 	},
 }
 
+const automergeRepositoryID = "0b7f1c2e-4a5d-4e8f-9c61-2d3a4b5c6d7e"
+
+// darkplaneRepositorySettingsRouterCases are the own rule of AutoMerge
+// settings: every repository AutoMerge observes has settings, so a write at
+// its id is always an update, and an unknown repository fails.
+var darkplaneRepositorySettingsRouterCases = []routerCase{
+	{
+		name:   "id hit",
+		labels: map[string]string{"dash0.com/id": automergeRepositoryID},
+		stored: map[string]string{automergeRepositoryID: ""},
+		want:   []string{"GET " + automergeRepositoryID, "PUT " + automergeRepositoryID},
+	},
+	{
+		name:   "id hit, origin label ignored",
+		labels: map[string]string{"dash0.com/id": automergeRepositoryID, "dash0.com/origin": "o"},
+		stored: map[string]string{automergeRepositoryID: ""},
+		want:   []string{"GET " + automergeRepositoryID, "PUT " + automergeRepositoryID},
+	},
+	{
+		name:    "repository not found",
+		labels:  map[string]string{"dash0.com/id": automergeRepositoryID},
+		want:    []string{"GET " + automergeRepositoryID},
+		wantErr: "not found",
+	},
+	{
+		name:    "no identifier",
+		labels:  map[string]string{"dash0.com/origin": "o"},
+		wantErr: `requires metadata.labels["dash0.com/id"] or metadata.name`,
+	},
+}
+
 // TestRouter_EveryKindFollowsTheSameOrder runs the routing rule against the
 // mock server for every kind apply accepts. A new kind fails here until it is
 // routed.
@@ -488,7 +545,7 @@ func runRouterCase(t *testing.T, kind string, spec routedKind, tc routerCase) {
 
 	apiClient, err := dash0api.NewClient(dash0api.WithApiUrl(server.URL), dash0api.WithAuthToken("auth_test-token-12345"), dash0api.WithMaxRetries(0))
 	require.NoError(t, err)
-	_, err = applyDocument(context.Background(), apiClient, asset.Document{Kind: docKind, Name: name, ID: id, Raw: raw}, nil)
+	_, err = asset.ApplyDocument(context.Background(), apiClient, asset.Document{Kind: docKind, Name: name, ID: id, Raw: raw}, nil)
 
 	if tc.wantErr != "" {
 		require.Error(t, err)
@@ -547,6 +604,7 @@ var routedUpdateCommands = map[string]routedUpdateCommand{
 	"generativeaievaluation":           {evals.NewEvalsCmd, []string{"-X", "evals", "update"}},
 	"signaltometrics":                  {signaltometricsrules.NewSignalToMetricsRulesCmd, []string{"signal-to-metrics-rules", "update"}},
 	"sampling":                         {samplingrules.NewSamplingRulesCmd, []string{"sampling-rules", "update"}},
+	"telemetrytransformationrule":      {telemetrytransformationrules.NewTelemetryTransformationRulesCmd, []string{"telemetry-transformation-rules", "update"}},
 	"skill":                            {agent0.NewAgent0Cmd, []string{"-X", "agent0", "skills", "update"}},
 	"view":                             {views.NewViewsCmd, []string{"views", "update"}},
 	"syntheticcheck":                   {syntheticchecks.NewSyntheticChecksCmd, []string{"synthetic-checks", "update"}},
@@ -555,6 +613,7 @@ var routedUpdateCommands = map[string]routedUpdateCommand{
 	"prometheusrule":                   {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
 	"dataset":                          {datasets.NewDatasetsCmd, []string{"-X", "datasets", "update"}},
 	"awsmetricscrapeconfig":            {awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}},
+	"darkplanerepositorysettings":      {automerge.NewAutoMergeCmd, []string{"-X", "automerge", "settings", "update"}},
 	"awsloggroupinstrumentationpolicy": {awsloggrouppolicies.NewAwsLogGroupPoliciesCmd, []string{"-X", "aws-log-group-policies", "update"}},
 	// A variant whose writes go to another endpoint has its own command.
 	"prometheusrule/recording": {recordingrules.NewRecordingRulesCmd, []string{"recording-rules", "update"}},
@@ -611,6 +670,9 @@ func TestRouter_UpdateFailsWhenTheStoredOriginDiffers(t *testing.T) {
 	for kind, spec := range routedKinds {
 		command, ok := routedUpdateCommands[kind]
 		require.True(t, ok, "routed kind %q has no update command", kind)
+		if spec.noOrigin {
+			continue
+		}
 		id := updateTestID(kind)
 		for name, args := range map[string][]string{"without argument": nil, "with the id as argument": {id}} {
 			t.Run(kind+"/"+name, func(t *testing.T) {
@@ -634,8 +696,11 @@ func TestRouter_UpdateFailsWhenTheStoredOriginDiffers(t *testing.T) {
 // updateTestID is the id the update tests store an asset at. An AWS
 // integration id must be a UUID.
 func updateTestID(kind string) string {
-	if kind == "awsmetricscrapeconfig" || kind == "awsloggroupinstrumentationpolicy" {
+	switch kind {
+	case "awsmetricscrapeconfig", "awsloggroupinstrumentationpolicy":
 		return awsIntegrationID
+	case "darkplanerepositorysettings":
+		return automergeRepositoryID
 	}
 	return "i"
 }
@@ -716,6 +781,9 @@ func serveRouted(server *testutil.MockServer, spec routedKind, stored map[string
 	var requests []routedRequest
 	server.OnDefault(func(w http.ResponseWriter, r *http.Request) {
 		key, onAsset := strings.CutPrefix(r.URL.Path, spec.path+"/")
+		if onAsset && spec.keySuffix != "" {
+			key, onAsset = strings.CutSuffix(key, spec.keySuffix)
+		}
 		if !onAsset {
 			// Reads beside the routing, such as team member lookups.
 			w.WriteHeader(http.StatusNotFound)

@@ -15,6 +15,7 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/agentmode"
 	"github.com/dash0hq/dash0-cli/internal/apply"
 	"github.com/dash0hq/dash0-cli/internal/authtokens"
+	"github.com/dash0hq/dash0-cli/internal/automerge"
 	"github.com/dash0hq/dash0-cli/internal/awsloggrouppolicies"
 	"github.com/dash0hq/dash0-cli/internal/awsmetricscrapeconfigs"
 	"github.com/dash0hq/dash0-cli/internal/checkrules"
@@ -44,6 +45,7 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/spamfilters"
 	"github.com/dash0hq/dash0-cli/internal/syntheticchecks"
 	"github.com/dash0hq/dash0-cli/internal/teams"
+	"github.com/dash0hq/dash0-cli/internal/telemetrytransformationrules"
 	"github.com/dash0hq/dash0-cli/internal/timeseriesaggregations"
 	"github.com/dash0hq/dash0-cli/internal/tracing"
 	versionpkg "github.com/dash0hq/dash0-cli/internal/version"
@@ -88,6 +90,7 @@ func init() {
 	rootCmd.AddCommand(agent0.NewAgent0Cmd())
 	rootCmd.AddCommand(apply.NewApplyCmd())
 	rootCmd.AddCommand(authtokens.NewAuthTokensCmd())
+	rootCmd.AddCommand(automerge.NewAutoMergeCmd())
 	rootCmd.AddCommand(awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd())
 	rootCmd.AddCommand(awsloggrouppolicies.NewAwsLogGroupPoliciesCmd())
 	rootCmd.AddCommand(rawapi.NewAPICmd())
@@ -116,6 +119,7 @@ func init() {
 	rootCmd.AddCommand(syntheticchecks.NewSyntheticChecksCmd())
 	rootCmd.AddCommand(teams.NewTeamsCmd())
 	rootCmd.AddCommand(timeseriesaggregations.NewTimeSeriesAggregationsCmd())
+	rootCmd.AddCommand(telemetrytransformationrules.NewTelemetryTransformationRulesCmd())
 	rootCmd.AddCommand(tracing.NewSpansCmd())
 	rootCmd.AddCommand(tracing.NewTracesCmd())
 	rootCmd.AddCommand(views.NewViewsCmd())

@@ -18,6 +18,7 @@ import (
 
 	"github.com/dash0hq/dash0-cli/internal/agent0"
 	"github.com/dash0hq/dash0-cli/internal/authtokens"
+	"github.com/dash0hq/dash0-cli/internal/awsloggrouppolicies"
 	"github.com/dash0hq/dash0-cli/internal/awsmetricscrapeconfigs"
 	"github.com/dash0hq/dash0-cli/internal/checkrules"
 	"github.com/dash0hq/dash0-cli/internal/dashboards"
@@ -137,6 +138,9 @@ var updateCommands = []updateCommand{
 	}},
 	{"aws-metric-scrape-configs", awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}, func(v updateIdentifiers) string {
 		return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n" + v.labelBlock(true) + "spec:\n  namespaces: []\n"
+	}},
+	{"aws-log-group-policies", awsloggrouppolicies.NewAwsLogGroupPoliciesCmd, []string{"-X", "aws-log-group-policies", "update"}, func(v updateIdentifiers) string {
+		return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsLogGroupInstrumentationPolicy\nmetadata:\n" + v.labelBlock(true) + "spec:\n  rules: []\n"
 	}},
 	{"evals", evals.NewEvalsCmd, []string{"-X", "evals", "update"}, func(v updateIdentifiers) string {
 		return "kind: Dash0GenerativeAiEvaluation\nmetadata:\n  name: n\n" + v.labelBlock(true) +
@@ -282,6 +286,12 @@ func TestUpdateKey_Characterization(t *testing.T) {
 			updateWithOrigin:  "error: no AWS integration id given: pass one as an argument, or set the id in the file",
 			updateWithID:      "GET /api/aws-metric-scrape-configs/" + characterizationID,
 			updateWithBoth:    "GET /api/aws-metric-scrape-configs/" + characterizationID,
+		},
+		"aws-log-group-policies": {
+			updateWithNeither: "error: no AWS integration id given: pass one as an argument, or set the id in the file",
+			updateWithOrigin:  "error: no AWS integration id given: pass one as an argument, or set the id in the file",
+			updateWithID:      "GET /api/aws-log-group-instrumentation-policies/" + characterizationID,
+			updateWithBoth:    "GET /api/aws-log-group-instrumentation-policies/" + characterizationID,
 		},
 		"evals": {
 			updateWithNeither: "error: no eval origin or id given: pass one as an argument, or set metadata.labels[\"dash0.com/origin\"] in the file",

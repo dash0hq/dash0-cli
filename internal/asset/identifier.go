@@ -2,6 +2,7 @@ package asset
 
 import (
 	"fmt"
+	"strings"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
@@ -47,6 +48,7 @@ type identifierProbe struct {
 //   - every other routed kind: dash0.com/id, then dash0.com/origin
 //   - Dash0Dataset: spec.slug, then dash0.com/id
 //   - Dash0AwsMetricScrapeConfig, Dash0AwsLogGroupInstrumentationPolicy: dash0.com/id
+//   - DarkplaneRepositorySettings: dash0.com/id, then metadata.name (the owner/repo slug)
 //
 // The kinds RouteDocument routes read the id first, as apply does, so --since
 // deletes where apply wrote. For the other kinds, a fallback onto another
@@ -89,6 +91,13 @@ func ExtractIdentifier(data []byte) (string, error) {
 			return "", fmt.Errorf("failed to extract identifier: %w", err)
 		}
 		return dash0api.GetDatasetID(&dataset), nil
+	case "darkplanerepositorysettings":
+		var settings dash0api.RepositorySettingsDefinition
+		if err := dash0yaml.Unmarshal(data, &settings); err != nil {
+			return "", fmt.Errorf("failed to extract identifier: %w", err)
+		}
+		ref, _ := DarkplaneRepositorySettingsTarget(&settings)
+		return darkplaneRepositorySettingsKey(ref), nil
 	default:
 		return probe.label("dash0.com/id"), nil
 	}
@@ -97,7 +106,9 @@ func ExtractIdentifier(data []byte) (string, error) {
 // ExtractDeleteFallbacks returns the other keys --since may have to delete a
 // routed document at. alias is the origin of a document that also has an id:
 // apply writes at the id when it exists, else at the origin, so --since
-// deletes in that order. inferredOriginName is the metadata.name of a document
+// deletes in that order. For AutoMerge settings, alias is the owner/repo slug
+// of a document that also has an id, so a file that only switches between the
+// two still names the same repository. inferredOriginName is the metadata.name of a document
 // without an origin: apply writes it at its inferred origin when it has no id
 // or the id is not found, so --since must delete it there. Both are "" for
 // datasets and AWS metric scrape configs, which --since deletes at their id.
@@ -105,6 +116,10 @@ func ExtractDeleteFallbacks(data []byte) (alias, inferredOriginName string, err 
 	kind, err := dash0yaml.DetectKind(data)
 	if err != nil {
 		return "", "", err
+	}
+	if NormalizeKind(kind) == "darkplanerepositorysettings" {
+		alias, err := darkplaneRepositorySettingsSlugAlias(data)
+		return alias, "", err
 	}
 	identity, name, _, err := parseRoutedIdentity(kind, data, nil)
 	if err != nil {
@@ -187,4 +202,24 @@ func ExtractInferredKeys(data []byte, dataset *string) ([]InferredKey, bool, err
 		keys = append(keys, InferredKey{Kind: "recordingrule", Origin: InferKindOrigin("recordingrule", name, dataset), Name: name})
 	}
 	return keys, true, nil
+}
+
+// darkplaneRepositorySettingsKey keys AutoMerge settings by repository id, else by slug. Slugs
+// match case-insensitively, as repository lookups do, so a slug is keyed in lower case.
+func darkplaneRepositorySettingsKey(ref DarkplaneRepositoryRef) string {
+	if ref.ID != "" {
+		return ref.ID
+	}
+	return strings.ToLower(ref.Slug)
+}
+
+func darkplaneRepositorySettingsSlugAlias(data []byte) (string, error) {
+	var settings dash0api.RepositorySettingsDefinition
+	if err := dash0yaml.Unmarshal(data, &settings); err != nil {
+		return "", err
+	}
+	if dash0api.GetDarkplaneRepositorySettingsID(&settings) == "" {
+		return "", nil
+	}
+	return strings.ToLower(ParseDarkplaneRepositoryRef(settings.Metadata.Name).Slug), nil
 }

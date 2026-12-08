@@ -128,8 +128,28 @@ func RouteUpdate[T any](ctx context.Context, args []string, k UpdateKey, identit
 
 // ClearUpdateOrigin removes dash0.com/origin from the body of an update, as
 // apply does, so an update never tries to change a stored origin.
-func ClearUpdateOrigin(document dash0api.AssetMetadata) {
+//
+// SLOs, sampling rules, signal-to-metrics rules, and time series aggregations
+// never send the origin in the body, on a create either: the origin is the
+// URL path.
+func ClearUpdateOrigin(document any) {
 	switch d := document.(type) {
+	case *dash0api.SloDefinition:
+		if d.Metadata.Labels != nil {
+			d.Metadata.Labels.Dash0Comorigin = nil
+		}
+	case *dash0api.SamplingDefinition:
+		if d.Metadata.Labels != nil {
+			d.Metadata.Labels.Dash0Comorigin = nil
+		}
+	case *dash0api.SignalToMetricsDefinition:
+		if d.Metadata.Labels != nil {
+			d.Metadata.Labels.Dash0Comorigin = nil
+		}
+	case *dash0api.TimeSeriesAggregationDefinition:
+		if d.Metadata.Labels != nil {
+			d.Metadata.Labels.Dash0Comorigin = nil
+		}
 	case *dash0api.DashboardDefinition:
 		setDashboardOrigin(d, "")
 	case *dash0api.TeamDefinitionV1Alpha1:

@@ -957,6 +957,104 @@ spec:
 	}
 }
 
+// A write that leaves gaugeAggregation out resets it to last.
+func TestUnifiedDiff_TimeSeriesAggregationWithoutGaugeAggregation(t *testing.T) {
+	const aggregation = `kind: Dash0TimeSeriesAggregation
+metadata:
+  name: pod-memory
+spec:
+  enabled: true
+  match:
+    metricNameMatcher:
+      operator: is
+      value: k8s.pod.memory.working_set
+  sample:
+    interval: 5m
+`
+	cases := map[string]struct {
+		storedSpec string
+		wantLines  []string
+	}{
+		"keeps last":         {storedSpec: "  gaugeAggregation: last\n"},
+		"resets avg to last": {storedSpec: "  gaugeAggregation: avg\n", wantLines: []string{"-  gaugeAggregation: avg", "+  gaugeAggregation: last"}},
+		"resets priority and gaugeAggregation together": {
+			storedSpec: "  gaugeAggregation: avg\n  priority: 0\n",
+			wantLines:  []string{"-  gaugeAggregation: avg", "+  gaugeAggregation: last", "-  priority: 0", "+  priority: 2"},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			stored := unmarshalForTest[dash0api.TimeSeriesAggregationDefinition](t, aggregation+c.storedSpec)
+			local := unmarshalForTest[dash0api.TimeSeriesAggregationDefinition](t, aggregation)
+
+			text, err := UnifiedDiff("Time series aggregation", stored, local)
+
+			require.NoError(t, err)
+			if len(c.wantLines) == 0 {
+				assert.Empty(t, text)
+			}
+			for _, line := range c.wantLines {
+				assert.Contains(t, text, line)
+			}
+			assert.Nil(t, local.Spec.GaugeAggregation, "the comparison must not change the document apply sends")
+			assert.Nil(t, local.Spec.Priority, "the comparison must not change the document apply sends")
+		})
+	}
+}
+
+// A gauge rule that leaves output.gaugeAggregation out resets it to last.
+// Any other output type has no gauge aggregation, so the stored one is removed.
+func TestUnifiedDiff_SignalToMetricsWithoutGaugeAggregation(t *testing.T) {
+	rule := func(output string) string {
+		return `kind: Dash0SignalToMetrics
+metadata:
+  name: queue-depth
+spec:
+  enabled: true
+  match:
+    signal: spans
+  output:
+    name: queue.depth
+    interval: 1m
+` + output
+	}
+	const gauge = "    type: gauge\n    value: attributes[\"queue.depth\"]\n"
+	cases := map[string]struct {
+		stored, local string
+		wantEmpty     bool
+		wantDiff      string
+	}{
+		"gauge keeps last":         {stored: gauge + "    gaugeAggregation: last\n", local: gauge, wantEmpty: true},
+		"gauge resets max to last": {stored: gauge + "    gaugeAggregation: max\n", local: gauge, wantDiff: "+    gaugeAggregation: last"},
+		"sum drops the stored gauge aggregation": {
+			stored: gauge + "    gaugeAggregation: max\n",
+			local:  "    type: sum\n    value: attributes[\"queue.depth\"]\n",
+		},
+		"omitted type drops the stored gauge aggregation": {stored: gauge + "    gaugeAggregation: max\n", local: ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			stored := unmarshalForTest[dash0api.SignalToMetricsDefinition](t, rule(c.stored))
+			local := unmarshalForTest[dash0api.SignalToMetricsDefinition](t, rule(c.local))
+
+			text, err := UnifiedDiff("Signal-to-metrics rule", stored, local)
+
+			require.NoError(t, err)
+			switch {
+			case c.wantEmpty:
+				assert.Empty(t, text)
+			case c.wantDiff != "":
+				assert.Contains(t, text, "-    gaugeAggregation: max")
+				assert.Contains(t, text, c.wantDiff)
+			default:
+				assert.Contains(t, text, "-    gaugeAggregation: max")
+				assert.NotContains(t, text, "+    gaugeAggregation")
+			}
+			assert.Nil(t, local.Spec.Output.GaugeAggregation, "the comparison must not change the document apply sends")
+		})
+	}
+}
+
 // The API keeps a grant's stored defaultEnabled when a write leaves it out.
 func TestUnifiedDiff_SkillGrantWithoutDefaultEnabled(t *testing.T) {
 	skill := func(defaultEnabled string) string {

@@ -5,6 +5,7 @@
 - `/internal/agentmode`: Agent mode detection and structured error output for AI coding agents
 - `/internal/apply`: The `apply` command — orchestration only, delegates asset-specific logic to `internal/asset`
 - `/internal/authtokens`: The `auth-tokens` command group — `auth-tokens list`, `auth-tokens get`, `auth-tokens create`, `auth-tokens update`, `auth-tokens delete` (experimental, org-wide, no dataset). Not wired into `apply`, because `apply` cannot deliver a new token's secret
+- `/internal/automerge`: The `automerge settings` command group — `get`, `update` (experimental, org-wide, no dataset). Settings are addressed by repository, as an `account/name` slug or the repository id; no `create` or `delete`, because every observed repository has settings. The shared parse and import helpers live in `internal/asset/darkplanerepositorysettings.go`
 - `/internal/awsmetricscrapeconfigs`: The `aws-metric-scrape-configs` command group — `get`, `update`, `delete` (experimental, org-wide, no dataset). One config per AWS integration, addressed by the integration id; no `list` or `create`, because the API has neither. The shared parse and import helpers live in `internal/asset/awsmetricscrapeconfig.go`
 - `/internal/asset`: Shared asset logic (types, import functions, display helpers) used by both `apply` and the per-asset CRUD commands
 - `/internal/checkrules`, `/internal/dashboards`, `/internal/recordingrules`, `/internal/syntheticchecks`, `/internal/views`: Per-asset CRUD commands — delegate asset-specific logic to `internal/asset`
@@ -36,6 +37,10 @@
 - `/internal/signaltometricsrules`: The `signal-to-metrics-rules` command group (alias `s2m`), holding the five standard CRUD subcommands plus `test`, which counts the signals a rule matches without saving it. Dataset-scoped, and routed by `dash0.com/id`, then `dash0.com/origin`, like dashboards. The shared import helper lives in `internal/asset/signaltometricsrule.go`
 - `/internal/skill`: The `skill install`/`skill show` commands — distribute the dash0-cli Agent Skill (embedded via `//go:embed`) to AI coding agents; `internal/skill/gen` regenerates the embedded reference content from `docs/commands.md` (see `docs/agent-skill-maintenance.md`)
 - `/internal/teams`: The `teams` command group — `teams list`, `teams get`, `teams create`, `teams update`, `teams delete`, `teams add-members`, `teams remove-members` (experimental, org-wide, no dataset)
+- `/internal/telemetrytransformationrules`: The dataset-scoped `telemetry-transformation-rules` command group, with the five standard CRUD subcommands and no short top-level alias.
+  It uses shared asset flags and delegates parsing and write preparation to `internal/asset/telemetrytransformationrule.go`.
+  The shared import helper implements the routing rule for `create` and `apply`; `update` reads the full rule, then sends a replacement PUT.
+  List omits examples; single-rule GET includes them.
 - `/internal/testutil`: Test helpers — mock HTTP server, fixture constants
 - `/internal/timeseriesaggregations`: The `time-series-aggregations` command group (alias `tsa`), holding the five standard CRUD subcommands. Dataset-scoped, admin-role-only, and routed by `dash0.com/id`, then `dash0.com/origin`, like dashboards. The shared import helper lives in `internal/asset/timeseriesaggregation.go`
 - `/internal/tracing`: The `spans` and `traces` command groups — `spans send`, `spans query`, `traces get` — plus shared span helpers (kind/status conversions, duration formatting/parsing)

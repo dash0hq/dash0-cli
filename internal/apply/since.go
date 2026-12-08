@@ -104,6 +104,10 @@ func deleteRemovedAsset(ctx context.Context, apiClient dash0api.Client, dataset 
 		name = "<name>"
 	}
 	display := asset.FormatNameAndID(name, d.Identifier)
+	if d.Kind == "darkplanerepositorysettings" && name == d.Identifier {
+		// A document without an id label is identified by its metadata.name.
+		display = asset.FormatNameAndID(name, "")
+	}
 	if d.IdentifiedByIDOnly {
 		fmt.Fprintln(os.Stderr, asset.IDOnlyDeleteWarning(d.Kind, display))
 	}
@@ -116,6 +120,8 @@ func deleteRemovedAsset(ctx context.Context, apiClient dash0api.Client, dataset 
 		prompt = fmt.Sprintf("Are you sure you want to delete %s %s, whose last record was removed from its PrometheusRule since --since ref? [y/N]: ", displayKind, display)
 	} else if d.Kind == "dataset" {
 		prompt = fmt.Sprintf("Are you sure you want to delete %s %s, removed since --since ref? %s [y/N]: ", displayKind, display, asset.DatasetSoftDeleteNote)
+	} else if d.Kind == "darkplanerepositorysettings" {
+		prompt = fmt.Sprintf("Are you sure you want to reset %s %s to the defaults, removed since --since ref? The repository and its settings history are kept. [y/N]: ", displayKind, display)
 	} else {
 		prompt = fmt.Sprintf("Are you sure you want to delete %s %s, removed since --since ref? [y/N]: ", displayKind, display)
 	}
@@ -137,8 +143,8 @@ func deleteRemovedAsset(ctx context.Context, apiClient dash0api.Client, dataset 
 	// log or audit trail.
 	if !alreadyDeleted {
 		verb := "deleted"
-		if d.Kind == "awsmetricscrapeconfig" {
-			verb = "cleared" // the integration itself is kept
+		if d.Kind == "awsmetricscrapeconfig" || d.Kind == "darkplanerepositorysettings" {
+			verb = "cleared" // the integration or repository itself is kept
 		}
 		fmt.Printf("%s %s %s\n", displayKind, display, verb)
 	}
@@ -147,7 +153,7 @@ func deleteRemovedAsset(ctx context.Context, apiClient dash0api.Client, dataset 
 
 // deleteAssetByKindAndIdentifier dispatches a whole-asset deletion (an
 // asset whose identifier disappeared entirely) to the matching per-kind
-// delete API call, mirroring the dispatch applyDocument already uses for
+// delete API call, mirroring the dispatch asset.ApplyDocument already uses for
 // create/update.
 //
 // A 404 here always means "already gone" and is always tolerated,
@@ -230,6 +236,11 @@ func deleteAssetByKindAndIdentifier(ctx context.Context, apiClient dash0api.Clie
 		if err == nil && !softDeleted {
 			err = apiClient.DeleteSpamFilter(ctx, identifier, dataset)
 		}
+	case "telemetrytransformationrule":
+		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
+		if err == nil && !softDeleted {
+			err = apiClient.DeleteTelemetryTransformationRule(ctx, identifier, nil, dataset)
+		}
 	case "notificationchannel":
 		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
 		if err == nil && !softDeleted {
@@ -262,6 +273,15 @@ func deleteAssetByKindAndIdentifier(ctx context.Context, apiClient dash0api.Clie
 		// Always keep forwarding: removing subscription filters needs explicit
 		// consent, which only `aws-log-group-policies delete --remove-forwarding` gives.
 		_, err = apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, identifier, dash0api.AwsLogGroupPolicyDispositionKeep, nil)
+	case "darkplanerepositorysettings":
+		// Resets the settings to the defaults and keeps the repository and its
+		// version history. A slug AutoMerge no longer observes is a 404, so it
+		// reads as already gone.
+		var repositoryID string
+		repositoryID, err = asset.ResolveDarkplaneRepositoryID(ctx, apiClient, asset.ParseDarkplaneRepositoryRef(identifier))
+		if err == nil {
+			err = apiClient.DeleteDarkplaneRepositorySettings(ctx, repositoryID)
+		}
 	case "signaltometrics":
 		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
 		if err == nil && !softDeleted {

@@ -1,0 +1,51 @@
+{
+  "kind": "Dash0TimeSeriesAggregation",
+  "metadata": {
+    "annotations": {
+      "dash0.com/created-at": "2026-12-04T10:27:37.953723Z",
+      "dash0.com/updated-at": "2026-12-04T10:27:37.953723Z"
+    },
+    "labels": {
+      "dash0.com/dataset": "default",
+      "dash0.com/id": "b2c3d4e5-6789-01bc-def0-234567890abc",
+      "dash0.com/origin": "pod-memory-by-deployment",
+      "dash0.com/source": "api",
+      "dash0.com/version": "1"
+    },
+    "name": "pod-memory-by-deployment"
+  },
+  "spec": {
+    "display": {
+      "name": "Pod memory by deployment"
+    },
+    "enabled": true,
+    "gaugeAggregation": "sum",
+    "match": {
+      "metricNameMatcher": {
+        "operator": "is",
+        "value": "k8s.pod.memory.working_set"
+      }
+    },
+    "sample": {
+      "interval": "5m"
+    },
+    "attributeModifications": [
+      {
+        "kind": "keep_entity",
+        "spec": {
+          "entities": ["k8s.deployment", "k8s.namespace", "k8s.cluster"]
+        }
+      },
+      {
+        "kind": "drop_attributes",
+        "spec": {
+          "context": "resource",
+          "keyMatcher": {
+            "operator": "starts_with",
+            "value": "k8s.deployment.label."
+          }
+        }
+      }
+    ]
+  }
+}

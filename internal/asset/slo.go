@@ -47,9 +47,11 @@ func ImportSLO(ctx context.Context, apiClient dash0api.Client, slo *dash0api.Slo
 // ImportSLO would write. Any preflight error other than "not found" is
 // returned and stops the write.
 func PlanSLO(ctx context.Context, apiClient dash0api.Client, slo *dash0api.SloDefinition, dataset *string) (ImportPlan, error) {
-	// StripSLOServerFields clears both labels, so read them first.
+	// StripSLOServerFields clears the id, and ClearUpdateOrigin the origin, so
+	// read them first.
 	identity := SLOIdentity(slo, dataset)
 	dash0api.StripSLOServerFields(slo)
+	ClearUpdateOrigin(slo)
 	get := func(ctx context.Context, key string) (*dash0api.SloDefinition, error) {
 		return apiClient.GetSLO(ctx, key, dataset)
 	}

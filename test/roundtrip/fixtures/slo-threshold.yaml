@@ -1,0 +1,27 @@
+apiVersion: openslo.com/v1
+kind: SLO
+metadata:
+  name: checkout-p99-latency
+  annotations:
+    dash0.com/display-name: Checkout p99 latency
+spec:
+  description: The p99 latency of the checkout service stays at or under 500 ms in 99 percent of minutes over a rolling 28-day window.
+  service: checkout
+  budgetingMethod: Timeslices
+  timeWindow:
+    - duration: 28d
+      isRolling: true
+  indicator:
+    metadata:
+      name: checkout-p99-latency-ms
+    spec:
+      thresholdMetric:
+        metricSource:
+          type: Prometheus
+          spec:
+            query: 'histogram_quantile(0.99, sum(rate({otel_metric_name="http.server.request.duration",service_name="checkout"}[1m]))) * 1000'
+  objectives:
+    - displayName: p99 at most 500 ms
+      target: 0.99
+      op: lte
+      value: 500

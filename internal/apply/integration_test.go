@@ -4519,3 +4519,43 @@ func TestApply_AwsLogGroupPolicy_InvalidDocumentFailsValidation(t *testing.T) {
 	assert.Contains(t, err.Error(), "spec.rules is required")
 	assert.Empty(t, server.Requests())
 }
+
+// storedDatasetWithGrant returns the stored dataset fixture with one role grant holding the given actions.
+func storedDatasetWithGrant(t *testing.T, actions ...string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(testutil.FixturesDir(), testutil.FixtureDatasetsGetSuccess))
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	stored["spec"].(map[string]any)["permissions"] = []any{map[string]any{"role": "basic_member", "actions": actions}}
+	return stored
+}
+
+var datasetEditBundle = []string{
+	"dataset:read", "dataset:createSyntheticCheck", "dataset:createCheckRule",
+	"dataset:createRecordingRuleGroup", "dataset:createSLO", "dataset:managePlatformVariablesAndSecrets",
+}
+
+// applyDatasetWithGrant applies a dataset whose role grant holds actions, against a server that
+// stores the grant as stored before the write and as written after it.
+func applyDatasetWithGrant(t *testing.T, stored, written map[string]any, actions string) string {
+	t.Helper()
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+	server.OnPattern(http.MethodPut, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: written, Validator: testutil.RequireHeaders})
+	doc := datasetDoc + "  permissions:\n    - role: basic_member\n      actions: " + actions + "\n"
+	output, err := runApplyDoc(t, server.URL, doc)
+	require.NoError(t, err)
+	return output
+}
+
+// The plan aligns the stored grant to the level, so the PUT response must be aligned too,
+// or apply reports the bundle the server already held as a change.
+func TestApply_Dataset_PermissionLevelMatchingStoredBundleIsNoChange(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	output := applyDatasetWithGrant(t, storedDatasetWithGrant(t, datasetEditBundle...), storedDatasetWithGrant(t, datasetEditBundle...), "[dataset:read, dataset:write]")
+
+	assert.Contains(t, output, "no changes")
+	assert.NotContains(t, output, "dataset:createCheckRule")
+}

@@ -403,6 +403,39 @@ func TestDiff_RoutedDocumentThatGainsOrDropsALabelIsNotADeletion(t *testing.T) {
 	}
 }
 
+// An AutoMerge settings file that only switches between naming its repository by
+// slug and by id, or only changes the slug's case, still names the same repository.
+func TestDiff_DarkplaneRepositorySettingsSwitchingBetweenSlugAndIDIsNotADeletion(t *testing.T) {
+	documents := map[string]string{
+		"slug":       "  name: acme/api\n",
+		"upper slug": "  name: Acme/API\n",
+		"id":         "  name: acme/api\n  labels:\n    dash0.com/id: repo-1\n",
+		"upper id":   "  name: Acme/API\n  labels:\n    dash0.com/id: repo-1\n",
+	}
+	for _, change := range [][2]string{{"slug", "id"}, {"id", "slug"}, {"slug", "upper slug"}, {"upper id", "slug"}, {"upper slug", "id"}} {
+		t.Run(change[0]+"->"+change[1], func(t *testing.T) {
+			snapshot := func(metadata string) Snapshot {
+				snap := newSnapshot()
+				doc := "apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n" + metadata + "spec:\n  botMode: auto_approve\n"
+				require.NoError(t, ingestDocuments(&snap, "a.yaml", []byte(doc), nil))
+				return snap
+			}
+			plan := Diff(snapshot(documents[change[0]]), snapshot(documents[change[1]]))
+			assert.Empty(t, plan.ByIdentifier)
+		})
+	}
+
+	t.Run("a different repository is still a deletion", func(t *testing.T) {
+		before, after := newSnapshot(), newSnapshot()
+		doc := "apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n  name: %s\nspec:\n  botMode: auto_approve\n"
+		require.NoError(t, ingestDocuments(&before, "a.yaml", []byte(fmt.Sprintf(doc, "acme/api")), nil))
+		require.NoError(t, ingestDocuments(&after, "a.yaml", []byte(fmt.Sprintf(doc, "acme/web")), nil))
+		plan := Diff(before, after)
+		require.Len(t, plan.ByIdentifier, 1)
+		assert.Equal(t, "acme/api", plan.ByIdentifier[0].Identifier)
+	})
+}
+
 // A PersesDashboard and a Dashboard with the same metadata.name write the same
 // inferred origin, so switching kinds keeps the asset there.
 func TestDiff_PersesDashboardSwitchedToDashboardKeepsItsInferredOrigin(t *testing.T) {
@@ -526,12 +559,14 @@ func TestDiff_InferredOriginUsesTheRunDataset(t *testing.T) {
 	assert.Contains(t, snap.Identifiers, IdentifierKey{Kind: "team", Identifier: asset.InferOrigin("team", "backend", "")})
 }
 
-// A dataset without a slug and an AWS metric scrape config without an id have
-// no inferred origin, so --since still cannot tell which asset they were.
+// A dataset without a slug, an AWS metric scrape config without an id, and
+// AutoMerge settings that name no repository have no inferred origin, so
+// --since still cannot tell which asset they were.
 func TestDiff_KindsWithoutAnInferredOriginStillFailWithoutAnIdentifier(t *testing.T) {
 	for _, document := range []string{
 		"apiVersion: dash0.com/v1alpha1\nkind: Dash0Dataset\nmetadata:\n  name: Staging\n",
 		"apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n  name: prod\nspec:\n  namespaces: []\n",
+		"apiVersion: dash0.com/v1alpha1\nkind: DarkplaneRepositorySettings\nmetadata:\n  labels:\n    team: platform\nspec:\n  botMode: auto_approve\n",
 	} {
 		before := newSnapshot()
 		require.NoError(t, ingestDocuments(&before, "a.yaml", []byte(document), nil))

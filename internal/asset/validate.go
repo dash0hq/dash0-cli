@@ -22,7 +22,11 @@ func ValidateDocuments(documents []Document) (validationErrors, validationWarnin
 			// place to deliver it, so a created token's secret would be lost.
 			validationErrors = append(validationErrors, fmt.Sprintf("%s: apply does not support kind %q, because it cannot deliver a new token's secret; use `dash0 --experimental auth-tokens create -f <file> --secret-file <path>` instead", doc.Location(), doc.Kind))
 		} else if !IsValidKind(doc.Kind) {
-			validationErrors = append(validationErrors, fmt.Sprintf("%s: unsupported kind %q (supported: Dashboard, EphemeralDashboard, PersesDashboard, CheckRule, PrometheusRule, SyntheticCheck, SLO, View, Dash0SpamFilter, Dash0NotificationChannel, Dash0Team, Dash0TimeSeriesAggregation, Dash0SignalToMetrics, Dash0Sampling, Dash0Dataset, Dash0Skill, Dash0AwsMetricScrapeConfig, Dash0AwsLogGroupInstrumentationPolicy, Dash0GenerativeAiEvaluation)", doc.Location(), doc.Kind))
+			validationErrors = append(validationErrors, fmt.Sprintf("%s: unsupported kind %q (supported: Dashboard, EphemeralDashboard, PersesDashboard, CheckRule, PrometheusRule, SyntheticCheck, SLO, View, Dash0SpamFilter, Dash0NotificationChannel, Dash0Team, Dash0TimeSeriesAggregation, Dash0SignalToMetrics, Dash0Sampling, Dash0TelemetryTransformationRule, Dash0Dataset, Dash0Skill, Dash0AwsMetricScrapeConfig, Dash0AwsLogGroupInstrumentationPolicy, Dash0GenerativeAiEvaluation, DarkplaneRepositorySettings)", doc.Location(), doc.Kind))
+		} else if NormalizeKind(doc.Kind) == "telemetrytransformationrule" {
+			if _, err := ParseTelemetryTransformationRule(doc.Raw); err != nil {
+				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), err))
+			}
 		} else if NormalizeKind(doc.Kind) == "spamfilter" {
 			// Catch unknown spam filter apiVersions during validation rather
 			// than after the first PUT, so a partial apply of a multi-doc input
@@ -43,7 +47,7 @@ func ValidateDocuments(documents []Document) (validationErrors, validationWarnin
 			// Catch CRDs that contain no usable rules at all up front, before
 			// any API call. ParseAsPrometheusAlertRules already rejects
 			// alert-only-empty CRDs, but a CRD with zero rules of either kind
-			// would otherwise slip through to applyDocument.
+			// would otherwise slip through to asset.ApplyDocument.
 			if err := ValidatePrometheusRule(doc.Raw); err != nil {
 				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), err.Error()))
 			}
@@ -116,6 +120,18 @@ func ValidateDocuments(documents []Document) (validationErrors, validationWarnin
 				if _, err := uuid.Parse(doc.ID); err != nil {
 					validationErrors = append(validationErrors, fmt.Sprintf("%s: dash0.com/id %q is not a valid AWS integration id: it must be a UUID", doc.Location(), doc.ID))
 				}
+			}
+			for _, warning := range warnings {
+				validationWarnings = append(validationWarnings, fmt.Sprintf("%s: %s", doc.Location(), warning))
+			}
+		} else if NormalizeKind(doc.Kind) == "darkplanerepositorysettings" {
+			// The write replaces the whole spec, so a document that would wipe fields fails here,
+			// before anything is applied.
+			settings, warnings, err := ParseDarkplaneRepositorySettings(doc.Raw)
+			if err != nil {
+				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), err.Error()))
+			} else if _, ok := DarkplaneRepositorySettingsTarget(settings); !ok {
+				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), ErrDarkplaneRepositorySettingsMissingTarget.Error()))
 			}
 			for _, warning := range warnings {
 				validationWarnings = append(validationWarnings, fmt.Sprintf("%s: %s", doc.Location(), warning))

@@ -30,6 +30,7 @@ const (
 	fixtureListAllOptional = "timeseriesaggregations/list_all_optional_fields.json"
 	fixtureGetSuccess      = "timeseriesaggregations/get_success.json"
 	fixtureGetDeleted      = "timeseriesaggregations/get_deleted.json"
+	fixtureGetEntityKinds  = "timeseriesaggregations/get_entity_kinds.json"
 	fixtureCreateResponse  = "timeseriesaggregations/create_response.json"
 	fixtureUpdateResponse  = "timeseriesaggregations/update_response.json"
 	fixtureNotFound        = "timeseriesaggregations/error_not_found.json"
@@ -589,20 +590,65 @@ func TestCreateTimeSeriesAggregationFromFile_StripsOriginFromBody(t *testing.T) 
 	cmd.SetArgs([]string{"tsa", "create", "-f", writeDoc(t, docWithOrigin), "--api-url", server.URL, "--auth-token", testAuthToken})
 	require.NoError(t, cmd.Execute())
 
-	var body *dash0api.TimeSeriesAggregationDefinition
-	for _, req := range server.Requests() {
-		if req.Method == http.MethodPut {
-			var decoded dash0api.TimeSeriesAggregationDefinition
-			require.NoError(t, json.Unmarshal(req.Body, &decoded))
-			body = &decoded
-		}
-	}
-	require.NotNil(t, body, "expected a PUT request")
+	body := singlePutBody(t, server)
 	if body.Metadata.Labels != nil {
 		assert.Nil(t, body.Metadata.Labels.Dash0Comorigin, "origin travels in the URL path, not the body")
 		assert.Nil(t, body.Metadata.Labels.Dash0Comversion)
 		assert.Nil(t, body.Metadata.Labels.Dash0Comsource)
 	}
+}
+
+// An aggregation with entity kinds, a resource context, and a gauge
+// aggregation exports with get -o yaml and updates again with no changes.
+func TestTimeSeriesAggregation_EntityKindsAndGaugeAggregationRoundTrip(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, originPattern, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureGetEntityKinds,
+		Validator:  testutil.RequireHeaders,
+	})
+	server.OnPattern(http.MethodPut, originPattern, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureGetEntityKinds,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	get := newRootCmd()
+	get.SetArgs([]string{"tsa", "get", "pod-memory-by-deployment", "-o", "yaml", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var err error
+	exported := testutil.CaptureStdout(t, func() {
+		err = get.Execute()
+	})
+	require.NoError(t, err)
+	assert.Contains(t, exported, "gaugeAggregation: sum")
+	assert.Contains(t, exported, "kind: keep_entity")
+	assert.Contains(t, exported, "- k8s.deployment")
+	assert.Contains(t, exported, "context: resource")
+
+	update := newRootCmd()
+	update.SetArgs([]string{"tsa", "update", "-f", writeDoc(t, exported), "--api-url", server.URL, "--auth-token", testAuthToken})
+	output := testutil.CaptureStdout(t, func() {
+		err = update.Execute()
+	})
+	require.NoError(t, err)
+	assert.Contains(t, output, "no changes", "the export matches the stored aggregation")
+
+	body := singlePutBody(t, server)
+	assert.NotContains(t, string(putRequests(server)[0].Body), `"keyMatcher":{}`, "an entity kind must not send an empty keyMatcher")
+	require.NotNil(t, body.Spec.GaugeAggregation)
+	assert.Equal(t, dash0api.TimeSeriesAggregationGaugeAggregationSum, *body.Spec.GaugeAggregation)
+	require.NotNil(t, body.Spec.AttributeModifications)
+	modifications := *body.Spec.AttributeModifications
+	require.Len(t, modifications, 2)
+	assert.Equal(t, dash0api.TimeSeriesAggregationAttributeModificationKindKeepEntity, modifications[0].Kind)
+	require.NotNil(t, modifications[0].Spec.Entities)
+	assert.Equal(t, []string{"k8s.deployment", "k8s.namespace", "k8s.cluster"}, *modifications[0].Spec.Entities)
+	assert.Nil(t, modifications[0].Spec.Context)
+	assert.Equal(t, dash0api.DropAttributes, modifications[1].Kind)
+	require.NotNil(t, modifications[1].Spec.Context)
+	assert.Equal(t, dash0api.TimeSeriesAggregationAttributeModificationContextResource, *modifications[1].Spec.Context)
 }
 
 func TestCreateTimeSeriesAggregationFromFile_WithoutOriginCreatesByInferredOrigin(t *testing.T) {
@@ -968,4 +1014,24 @@ func TestDeleteTimeSeriesAggregation_NotFoundWithoutForce(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
+}
+
+func putRequests(server *testutil.MockServer) []testutil.RecordedRequest {
+	var puts []testutil.RecordedRequest
+	for _, req := range server.Requests() {
+		if req.Method == http.MethodPut {
+			puts = append(puts, req)
+		}
+	}
+	return puts
+}
+
+// singlePutBody decodes the body of the one PUT the server received.
+func singlePutBody(t *testing.T, server *testutil.MockServer) dash0api.TimeSeriesAggregationDefinition {
+	t.Helper()
+	puts := putRequests(server)
+	require.Len(t, puts, 1)
+	var body dash0api.TimeSeriesAggregationDefinition
+	require.NoError(t, json.Unmarshal(puts[0].Body, &body))
+	return body
 }
