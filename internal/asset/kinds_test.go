@@ -18,6 +18,21 @@ func TestKinds_EveryValidKindHasEveryBehavior(t *testing.T) {
 		assert.NotNilf(t, behavior.decodeHeader, "kind %q has no header decoder", kind)
 		assert.NotNilf(t, behavior.apply, "kind %q has no apply", kind)
 		assert.NotNilf(t, behavior.plan, "kind %q has no plan", kind)
+		// internal/apply deletes a whole PrometheusRule, because it needs the
+		// alerts and declared check rule ids from the --since plan.
+		if kind != "prometheusrule" {
+			assertDeletes(t, kind)
+		}
+	}
+	// Not in ValidKinds: --since deletes it when a CRD loses its recording rules.
+	assertDeletes(t, "recordingrule")
+}
+
+func assertDeletes(t *testing.T, kind string) {
+	t.Helper()
+	behavior, ok := DeleteBehaviorOf(kind)
+	if assert.Truef(t, ok, "kind %q has no --since delete", kind) {
+		assert.NotNilf(t, behavior.Delete, "kind %q has a --since delete without Delete", kind)
 	}
 }
 

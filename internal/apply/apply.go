@@ -185,13 +185,9 @@ func runApply(ctx context.Context, flags *applyFlags) error {
 	// leaves the run untouched.
 	if deletionPlan != nil {
 		for _, d := range deletionPlan.Plan.ByIdentifier {
-			var note string
-			switch d.Kind {
-			case "dataset":
-				note = asset.DatasetSoftDeleteNote
-			case "sampling":
-				note = asset.SamplingRuleDeleteNote
-			default:
+			behavior, _ := asset.DeleteBehaviorOf(d.Kind)
+			note := behavior.AgentModeForceNote
+			if note == "" {
 				continue
 			}
 			if err := confirmation.RequireForceInAgentMode(flags.Force, fmt.Sprintf("deleting %s %q with --since", asset.KindDisplayName(d.Kind), d.Identifier),
