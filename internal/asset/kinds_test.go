@@ -19,6 +19,7 @@ func TestKinds_EveryValidKindHasEveryBehavior(t *testing.T) {
 		assert.NotNilf(t, behavior.apply, "kind %q has no apply", kind)
 		assert.NotNilf(t, behavior.plan, "kind %q has no plan", kind)
 		assert.NotEmptyf(t, behavior.documentKind, "kind %q has no document kind", kind)
+		assert.Equalf(t, kind, NormalizeKind(behavior.documentKind), "kind %q has the document kind of another kind", kind)
 		assert.Truef(t, (behavior.route == nil) != (behavior.identifier == nil), "kind %q needs exactly one of route and identifier", kind)
 		// internal/apply deletes a whole PrometheusRule, because it needs the
 		// alerts and declared check rule ids from the --since plan.

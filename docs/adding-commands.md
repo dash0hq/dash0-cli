@@ -67,7 +67,7 @@ Adding a kind means adding one entry to `kinds` in `internal/asset/kinds.go`, an
    - `documentKind`: the kind as a document writes it, for the "unsupported kind" error.
    - `applyHelp`: the kind's line in `dash0 apply --help`.
    - `decodeHeader`: the name and identifier that validation and the dry run show.
-   - `route`: the parser that builds the kind's `Identity` (`dash0.com/id`, `dash0.com/origin`, and the origin from `asset.InferOrigin`) for `asset.RouteDocument`, so `apply` and `diff` check inferred origin collisions and `--since` reads the identifier `apply` writes at. A kind with its own rule, as datasets and AWS metric scrape configs, sets `identifier` instead.
+   - `route`: the parser that builds the kind's `Identity` (`dash0.com/id`, `dash0.com/origin`, and the origin from `asset.InferOrigin`) for `asset.RouteDocument`, so `apply` and `diff` check inferred origin collisions and `--since` reads the identifier `apply` writes at. A kind with its own rule, as datasets, AWS metric scrape configs, and AutoMerge settings, sets `identifier` instead.
    - `orgLevel`: set for an organization-level kind, so its inferred origin uses no dataset.
    - `apply`: parses the raw bytes, calls the `asset.Import<Asset>(...)` helper, and returns the applied assets.
    - `plan`: parses the raw bytes the same way, calls the `asset.Plan<Asset>(...)` step, and returns what `diff` previews. The plan step sets the origin on a create and clears it before an update, and the import never POSTs.
@@ -80,7 +80,7 @@ Adding a kind means adding one entry to `kinds` in `internal/asset/kinds.go`, an
 
 These tests fail for a kind that misses a step:
 
-- `TestKinds_EveryValidKindHasEveryBehavior`: an entry without one of the fields above.
+- `TestKinds_EveryValidKindHasEveryBehavior`: an entry without `displayName`, `documentKind`, `decodeHeader`, `apply`, `plan`, or `delete`, or without exactly one of `route` and `identifier`.
 - `TestValidKinds_MatchesTheKindsApplyAccepts`: a kind in `kinds` that is not in `ValidKinds`, or the reverse.
 - `TestRoutedParsers_CoverEveryValidKind`: a routed kind without `route`.
 - `TestRouter_EveryKindFollowsTheSameOrder`: a kind that is not in `routedKinds`.
