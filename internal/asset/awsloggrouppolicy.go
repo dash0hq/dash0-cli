@@ -220,19 +220,39 @@ func storedAwsLogGroupPolicyRevision(policy *dash0api.AwsLogGroupInstrumentation
 
 // DeleteAwsLogGroupPolicy deletes the policy of an AWS integration at the
 // revision it reads first, so a policy recreated or changed since then fails
-// instead of being deleted. It sends no DELETE for a policy that is already
-// deleted, because a second delete would replace its disposition, and reports
-// it as already deleted. A 404 from the read is returned as is.
+// instead of being deleted. A policy already deleted with the same disposition
+// is deleted again, because that restarts a cleanup that failed to start; one
+// deleted with the other disposition is left alone, so a Keep cannot cancel a
+// pending Remove. Both report alreadyDeleted. A 404 from the read is returned
+// as is.
 func DeleteAwsLogGroupPolicy(ctx context.Context, apiClient dash0api.Client, integrationID string, disposition dash0api.AwsLogGroupPolicyDisposition) (alreadyDeleted bool, err error) {
 	stored, err := apiClient.GetAwsLogGroupInstrumentationPolicy(ctx, integrationID)
 	if err != nil {
 		return false, err
 	}
 	if dash0api.IsAwsLogGroupInstrumentationPolicyDeleted(stored) {
-		return true, nil
+		if awsLogGroupPolicyDeletionDisposition(stored) == disposition {
+			_, err = apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, integrationID, disposition, storedAwsLogGroupPolicyRevision(stored))
+		}
+		return true, ExplainAwsLogGroupPolicySuperseded(err, integrationID)
 	}
 	_, err = apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, integrationID, disposition, storedAwsLogGroupPolicyRevision(stored))
+	if dash0api.IsSupersededVersion(err) {
+		// The client retries a delete whose cleanup failed to start, and the
+		// saved deletion advanced the revision, so the retry reads as superseded.
+		if again, readErr := apiClient.GetAwsLogGroupInstrumentationPolicy(ctx, integrationID); readErr == nil &&
+			dash0api.IsAwsLogGroupInstrumentationPolicyDeleted(again) && awsLogGroupPolicyDeletionDisposition(again) == disposition {
+			_, err = apiClient.DeleteAwsLogGroupInstrumentationPolicy(ctx, integrationID, disposition, storedAwsLogGroupPolicyRevision(again))
+		}
+	}
 	return false, ExplainAwsLogGroupPolicySuperseded(err, integrationID)
+}
+
+func awsLogGroupPolicyDeletionDisposition(policy *dash0api.AwsLogGroupInstrumentationPolicy) dash0api.AwsLogGroupPolicyDisposition {
+	if policy.Metadata.Annotations == nil || policy.Metadata.Annotations.Dash0ComdeletionDisposition == nil {
+		return ""
+	}
+	return dash0api.AwsLogGroupPolicyDisposition(*policy.Metadata.Annotations.Dash0ComdeletionDisposition)
 }
 
 // AwsLogGroupPolicyIdentity returns what an AWS log-group policy is routed by.

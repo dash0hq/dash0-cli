@@ -27,6 +27,7 @@ const (
 
 	fixtureActive       = "awsloggrouppolicies/get_active.json"
 	fixtureDeleted      = "awsloggrouppolicies/get_deleted.json"
+	fixtureDeletedRm    = "awsloggrouppolicies/get_deleted_remove.json"
 	fixtureNotFound     = "awsloggrouppolicies/error_not_found.json"
 	fixtureUnauthorized = "awsloggrouppolicies/error_unauthorized.json"
 	fixtureSuperseded   = "awsloggrouppolicies/error_superseded.json"
@@ -439,18 +440,77 @@ func TestDelete_ForceAlreadyGone(t *testing.T) {
 	assert.Empty(t, requestsFor(server, http.MethodDelete))
 }
 
-// A second delete would replace the first one's disposition, turning a pending remove into a keep.
-func TestDelete_AlreadyDeletedSendsNoDelete(t *testing.T) {
+// Deleting again with the stored disposition restarts a cleanup that failed to
+// start; the other disposition would change what the first delete consented to.
+func TestDelete_AlreadyDeleted(t *testing.T) {
+	cases := map[string]struct {
+		stored     string
+		args       []string
+		wantDelete string
+	}{
+		"keep again restarts the cleanup":         {stored: fixtureDeleted, wantDelete: "disposition=keep&expectedRevision=4"},
+		"remove again restarts the cleanup":       {stored: fixtureDeletedRm, args: []string{"--remove-forwarding"}, wantDelete: "disposition=remove&expectedRevision=4"},
+		"keep does not cancel a pending remove":   {stored: fixtureDeletedRm},
+		"remove does not change a completed keep": {stored: fixtureDeleted, args: []string{"--remove-forwarding"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+			server := newServer(t)
+			server.On(http.MethodGet, apiPath, respond(http.StatusOK, tc.stored))
+			server.On(http.MethodDelete, apiPath, respond(http.StatusOK, tc.stored))
+
+			stdout, stderr, err := runCmd(t, server.URL, append([]string{"delete", integrationID, "--force"}, tc.args...)...)
+
+			require.NoError(t, err)
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, `AWS log-group policy "`+integrationID+`" was already deleted`)
+			deletes := requestsFor(server, http.MethodDelete)
+			if tc.wantDelete == "" {
+				assert.Empty(t, deletes)
+				return
+			}
+			require.Len(t, deletes, 1)
+			assert.Equal(t, tc.wantDelete, deletes[0].Query)
+		})
+	}
+}
+
+// The API saved the delete but its cleanup did not start, so the client's
+// retry found the revision advanced; the CLI repeats the delete at the new one.
+func TestDelete_RepeatsADeleteWhoseRetryWasSuperseded(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	server := newServer(t)
-	server.On(http.MethodGet, apiPath, respond(http.StatusOK, fixtureDeleted))
+	gets, deletes := 0, 0
+	server.OnDefault(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fixture := fixtureActive
+		switch r.Method {
+		case http.MethodGet:
+			if gets++; gets > 1 {
+				fixture = fixtureDeleted
+			}
+		case http.MethodDelete:
+			if deletes++; deletes == 1 {
+				fixture = fixtureSuperseded
+				w.WriteHeader(http.StatusBadRequest)
+			} else {
+				fixture = fixtureDeleted
+			}
+		}
+		body, err := os.ReadFile(filepath.Join(testutil.FixturesDir(), fixture))
+		require.NoError(t, err)
+		_, _ = w.Write(body)
+	})
 
-	stdout, stderr, err := runCmd(t, server.URL, "delete", integrationID, "--force")
+	stdout, _, err := runCmd(t, server.URL, "delete", integrationID, "--force")
 
 	require.NoError(t, err)
-	assert.Empty(t, stdout)
-	assert.Contains(t, stderr, `AWS log-group policy "`+integrationID+`" was already deleted`)
-	assert.Empty(t, requestsFor(server, http.MethodDelete))
+	assert.Contains(t, stdout, "deleted; its log groups keep forwarding")
+	recorded := requestsFor(server, http.MethodDelete)
+	require.Len(t, recorded, 2)
+	assert.Equal(t, "disposition=keep&expectedRevision=3", recorded[0].Query)
+	assert.Equal(t, "disposition=keep&expectedRevision=4", recorded[1].Query)
 }
 
 func TestDelete_SupersededRevisionAsksToRerun(t *testing.T) {

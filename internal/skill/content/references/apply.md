@@ -354,7 +354,7 @@ A `Dash0AwsMetricScrapeConfig` document removed since `<ref>` clears the integra
 Dash0 stops scraping CloudWatch metrics for that integration, and the integration itself is kept.
 
 A `Dash0AwsLogGroupInstrumentationPolicy` document removed since `<ref>` deletes the integration's policy with the `keep` disposition: the log groups it forwards keep forwarding.
-A policy that is already deleted counts as deleted and is not deleted again, so an earlier `remove` disposition stays in effect.
+A policy that is already deleted with `keep` is deleted with `keep` again, which restarts a cleanup that failed to start; one deleted with `remove` is left alone, so the `remove` stays in effect.
 Removing forwarding needs explicit consent, which only [`aws-log-group-policies delete --remove-forwarding`](#aws-log-group-policies-delete-experimental) gives.
 
 A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.

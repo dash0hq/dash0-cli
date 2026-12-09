@@ -87,7 +87,7 @@ In agent mode, `--remove-forwarding` requires an explicit `--force` and otherwis
 Log groups selected by hand keep forwarding either way.
 Prompts for confirmation unless `--force` is passed.
 The CLI reads the policy first and deletes it at that revision, so a policy that changes in between fails with an error that asks you to re-run the command.
-A policy that is already deleted counts as deleted and is not deleted again, so its disposition does not change.
+A policy that is already deleted counts as deleted. With the same disposition it is deleted again, which restarts a cleanup that failed to start; with the other one it is left alone, so its disposition does not change.
 With `--force`, a policy that does not exist counts as deleted.
 
 ```bash

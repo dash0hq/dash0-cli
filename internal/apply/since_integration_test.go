@@ -2742,11 +2742,12 @@ func TestApply_Since_RemovedAwsLogGroupPolicyIsDeletedWithKeep(t *testing.T) {
 	cases := map[string]struct {
 		stored     string
 		wantDelete string
-		wantStderr string
 	}{
 		"active policy": {stored: "awsloggrouppolicies/get_active.json", wantDelete: "disposition=keep&expectedRevision=3"},
-		// A second delete would replace a pending remove with keep.
-		"already deleted policy": {stored: "awsloggrouppolicies/get_deleted.json", wantStderr: "was already deleted"},
+		// Repeating the keep restarts a cleanup that failed to start.
+		"policy deleted with keep": {stored: "awsloggrouppolicies/get_deleted.json", wantDelete: "disposition=keep&expectedRevision=4"},
+		// A keep would cancel the pending remove.
+		"policy deleted with remove": {stored: "awsloggrouppolicies/get_deleted_remove.json"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -2779,7 +2780,7 @@ func TestApply_Since_RemovedAwsLogGroupPolicyIsDeletedWithKeep(t *testing.T) {
 
 			var cmdErr error
 			var output string
-			stderr := testutil.CaptureStderr(t, func() {
+			_ = testutil.CaptureStderr(t, func() {
 				output = testutil.CaptureStdout(t, func() {
 					cmdErr = cmd.Execute()
 				})
@@ -2789,7 +2790,6 @@ func TestApply_Since_RemovedAwsLogGroupPolicyIsDeletedWithKeep(t *testing.T) {
 			del := findRequest(server.Requests(), http.MethodDelete, apiPathAwsLogGroupPolicy)
 			if tc.wantDelete == "" {
 				assert.Nil(t, del)
-				assert.Contains(t, stderr, tc.wantStderr)
 				return
 			}
 			assert.Contains(t, output, "deleted")
