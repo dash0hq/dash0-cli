@@ -18,6 +18,24 @@ func TestKinds_EveryValidKindHasEveryBehavior(t *testing.T) {
 		assert.NotNilf(t, behavior.decodeHeader, "kind %q has no header decoder", kind)
 		assert.NotNilf(t, behavior.apply, "kind %q has no apply", kind)
 		assert.NotNilf(t, behavior.plan, "kind %q has no plan", kind)
+		assert.NotEmptyf(t, behavior.documentKind, "kind %q has no document kind", kind)
+		assert.Equalf(t, kind, NormalizeKind(behavior.documentKind), "kind %q has the document kind of another kind", kind)
+		assert.Truef(t, (behavior.route == nil) != (behavior.identifier == nil), "kind %q needs exactly one of route and identifier", kind)
+		// internal/apply deletes a whole PrometheusRule, because it needs the
+		// alerts and declared check rule ids from the --since plan.
+		if kind != "prometheusrule" {
+			assertDeletes(t, kind)
+		}
+	}
+	// Not in ValidKinds: --since deletes it when a CRD loses its recording rules.
+	assertDeletes(t, "recordingrule")
+}
+
+func assertDeletes(t *testing.T, kind string) {
+	t.Helper()
+	behavior, ok := DeleteBehaviorOf(kind)
+	if assert.Truef(t, ok, "kind %q has no --since delete", kind) {
+		assert.NotNilf(t, behavior.Delete, "kind %q has a --since delete without Delete", kind)
 	}
 }
 
@@ -30,4 +48,44 @@ func TestApplyDocument_AppliesEveryValidKind(t *testing.T) {
 			assert.NotContains(t, err.Error(), "unsupported kind")
 		})
 	}
+}
+
+// ValidKinds sets the order messages name kinds in, so it must list exactly
+// the kinds that apply accepts.
+func TestValidKinds_MatchesTheKindsApplyAccepts(t *testing.T) {
+	var applied []string
+	for kind, behavior := range kinds {
+		if behavior.apply != nil {
+			applied = append(applied, kind)
+		}
+	}
+	assert.ElementsMatch(t, applied, ValidKinds)
+}
+
+func TestSupportedDocumentKinds(t *testing.T) {
+	assert.Equal(t, "Dashboard, EphemeralDashboard, PersesDashboard, CheckRule, PrometheusRule, SyntheticCheck, SLO, View, Dash0SpamFilter, Dash0NotificationChannel, Dash0Team, Dash0TimeSeriesAggregation, Dash0SignalToMetrics, Dash0Sampling, Dash0TelemetryTransformationRule, Dash0Dataset, Dash0Skill, Dash0AwsMetricScrapeConfig, Dash0AwsLogGroupInstrumentationPolicy, Dash0GenerativeAiEvaluation, DarkplaneRepositorySettings", supportedDocumentKinds())
+}
+
+func TestApplyHelpKinds(t *testing.T) {
+	assert.Equal(t, `  - Dashboard (or PersesDashboard CRD)
+  - EphemeralDashboard
+  - CheckRule (or PrometheusRule CRD with alerting rules)
+  - PrometheusRule CRD with recording rules
+  - SyntheticCheck
+  - SLO
+  - View
+  - Dash0SpamFilter
+  - Dash0NotificationChannel
+  - Dash0Team
+  - Dash0TimeSeriesAggregation
+  - Dash0SignalToMetrics (signal-to-metrics rule)
+  - Dash0Sampling (sampling rule)
+  - Dash0TelemetryTransformationRule
+  - Dash0Dataset
+  - Dash0Skill (Agent0 custom skill)
+  - Dash0AwsMetricScrapeConfig
+  - Dash0AwsLogGroupInstrumentationPolicy
+  - Dash0GenerativeAiEvaluation (eval)
+  - DarkplaneRepositorySettings (AutoMerge settings of a repository)
+`, ApplyHelpKinds())
 }

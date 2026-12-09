@@ -24,10 +24,6 @@ func IsValidKind(kind string) bool {
 	return slices.Contains(ValidKinds, NormalizeKind(kind))
 }
 
-// ValidKinds lists every normalized kind apply accepts. A test checks that
-// kinds holds every behavior for each one.
-var ValidKinds = []string{"dashboard", "ephemeraldashboard", "checkrule", "syntheticcheck", "slo", "view", "prometheusrule", "persesdashboard", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "dataset", "skill", "awsmetricscrapeconfig", "awsloggroupinstrumentationpolicy", "generativeaievaluation", "signaltometrics", "sampling", "telemetrytransformationrule", "darkplanerepositorysettings"}
-
 // KindDisplayName returns the human-readable name for an asset kind.
 // Multi-word kinds like "CheckRule" become "Check rule" and "SyntheticCheck"
 // becomes "Synthetic check".

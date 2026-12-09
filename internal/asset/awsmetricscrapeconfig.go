@@ -177,7 +177,7 @@ func AwsMetricScrapeConfigIdentity(cfg *dash0api.AwsMetricScrapeConfigDefinition
 	return Identity{
 		ID:         integrationID,
 		Origin:     dash0api.GetAwsMetricScrapeConfigOrigin(cfg),
-		Inferred:   InferOrigin("awsmetricscrapeconfig", integrationID, ""),
+		Inferred:   InferKindOrigin("awsmetricscrapeconfig", integrationID, nil),
 		IDRequired: true,
 	}
 }

@@ -179,146 +179,39 @@ func deleteAssetByKindAndIdentifier(ctx context.Context, apiClient dash0api.Clie
 		return deletePrometheusRuleCRD(ctx, apiClient, dataset, d, declared)
 	}
 
+	behavior, ok := asset.DeleteBehaviorOf(kind)
+	if !ok {
+		return false, fmt.Errorf("unsupported kind for deletion: %s", kind)
+	}
+
+	// A check rule that a surviving single-alert CRD declares lives here.
+	// Reporting "nothing deleted" keeps applyDeletions from printing "deleted".
+	if kind == "checkrule" && declared[identifier] {
+		warnSkippedDeclaredCheckRule(identifier, fmt.Sprintf("check rule %q", identifier))
+		return true, nil
+	}
+
 	// A soft-deleted asset at a dash0.com/id is still deleted again; see #447.
 	softDeleted := false
-	get := func(key string) error {
-		deleted, err := asset.GetRoutedAsset(ctx, apiClient, kind, key, dataset)
-		softDeleted = deleted && d.AtInferredOrigin
-		return err
+	if behavior.Read != nil {
+		identifier, err = routedDeleteKey(dataset, d, declaredRouted, func(key string) error {
+			deleted, err := behavior.Read(ctx, apiClient, key, dataset)
+			softDeleted = deleted && d.AtInferredOrigin
+			return err
+		})
 	}
-	switch kind {
-	case "dashboard", "ephemeraldashboard", "persesdashboard":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteDashboard(ctx, identifier, dataset)
+	if kind == "checkrule" && err == nil && declared[identifier] {
+		warnSkippedDeclaredCheckRule(identifier, fmt.Sprintf("check rule %q", d.Identifier))
+		return true, nil
+	}
+	if err == nil && !softDeleted {
+		err = behavior.Delete(ctx, apiClient, identifier, dataset)
+	}
+	// Not "already gone": the asset exists in another dataset.
+	if behavior.WrongDataset != nil {
+		if explained := behavior.WrongDataset(err, identifier); explained != nil {
+			return false, explained
 		}
-	case "checkrule":
-		if declared[identifier] {
-			// A surviving single-alert CRD's check rule lives here. Reporting
-			// "nothing deleted" keeps applyDeletions from printing "deleted".
-			warnSkippedDeclaredCheckRule(identifier, fmt.Sprintf("check rule %q", identifier))
-			return true, nil
-		}
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && declared[identifier] {
-			warnSkippedDeclaredCheckRule(identifier, fmt.Sprintf("check rule %q", d.Identifier))
-			return true, nil
-		}
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteCheckRule(ctx, identifier, dataset)
-		}
-	case "syntheticcheck":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteSyntheticCheck(ctx, identifier, dataset)
-		}
-	case "slo":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteSLO(ctx, identifier, dataset)
-		}
-	case "recordingrule":
-		// A surviving PrometheusRule CRD whose recording-rule role
-		// disappeared entirely (see Diff's PrometheusRecordingRoleByIdentifier
-		// handling) -- distinct from the whole-CRD "prometheusrule" case
-		// above, which already attempts this endpoint unconditionally.
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteRecordingRule(ctx, identifier, dataset)
-		}
-	case "view":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteView(ctx, identifier, dataset)
-		}
-	case "spamfilter":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteSpamFilter(ctx, identifier, dataset)
-		}
-	case "telemetrytransformationrule":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteTelemetryTransformationRule(ctx, identifier, nil, dataset)
-		}
-	case "notificationchannel":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteNotificationChannel(ctx, identifier)
-		}
-	case "team":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteTeam(ctx, identifier)
-		}
-	case "skill":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteCustomSkill(ctx, identifier)
-		}
-	case "generativeaievaluation":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteGenerativeAiEvaluation(ctx, identifier, dataset)
-		}
-	case "dataset":
-		// A soft delete: Dash0 keeps the dataset and its assets for 30 days.
-		// The same path as `datasets delete`.
-		err = apiClient.DeleteDataset(ctx, identifier)
-	case "awsmetricscrapeconfig":
-		// Clears the integration's scrape config and keeps the integration,
-		// the same call as `aws-metric-scrape-configs delete`.
-		err = apiClient.DeleteAwsMetricScrapeConfig(ctx, identifier)
-	case "awsloggroupinstrumentationpolicy":
-		// Always keep forwarding: removing subscription filters needs explicit
-		// consent, which only `aws-log-group-policies delete --remove-forwarding` gives.
-		softDeleted, err = asset.DeleteAwsLogGroupPolicy(ctx, apiClient, identifier, dash0api.AwsLogGroupPolicyDispositionKeep)
-	case "darkplanerepositorysettings":
-		// Resets the settings to the defaults and keeps the repository and its
-		// version history. A slug AutoMerge no longer observes is a 404, so it
-		// reads as already gone.
-		var repositoryID string
-		repositoryID, err = asset.ResolveDarkplaneRepositoryID(ctx, apiClient, asset.ParseDarkplaneRepositoryRef(identifier))
-		if err == nil {
-			err = apiClient.DeleteDarkplaneRepositorySettings(ctx, repositoryID)
-		}
-	case "signaltometrics":
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteSignalToMetrics(ctx, identifier, dataset)
-		}
-		// Not "already gone": the rule exists in another dataset.
-		if asset.IsSignalToMetricsRuleWrongDataset(err) {
-			return false, asset.WrapSignalToMetricsRuleWrongDataset(err, identifier)
-		}
-	case "sampling":
-		// The API deletes sampling rules for good, and answers a missing rule
-		// with 200, so the tolerance below rarely fires for this kind. The GET
-		// honors the dataset, so a rule in another dataset fails it with the
-		// cross-dataset 400, which is explained below.
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteSamplingRule(ctx, identifier, dataset)
-		}
-		// Not "already gone": the rule exists in another dataset.
-		if asset.IsSamplingRuleWrongDataset(err) {
-			return false, asset.WrapSamplingRuleWrongDataset(err, identifier)
-		}
-	case "timeseriesaggregation":
-		// The API returns 204 for an absent aggregation, so the tolerance
-		// below never fires for this kind. It does fire for the cross-dataset
-		// 400, which must not be mistaken for "already gone": the aggregation
-		// exists and belongs to another dataset, so reporting it as reconciled
-		// would be a lie in a CI log.
-		identifier, err = routedDeleteKey(dataset, d, declaredRouted, get)
-		if err == nil && !softDeleted {
-			err = apiClient.DeleteTimeSeriesAggregation(ctx, identifier, dataset)
-		}
-		if asset.IsTimeSeriesAggregationWrongDataset(err) {
-			return false, asset.WrapTimeSeriesAggregationWrongDataset(err, identifier)
-		}
-	default:
-		return false, fmt.Errorf("unsupported kind for deletion: %s", kind)
 	}
 
 	ectx := client.ErrorContext{AssetType: asset.KindDisplayName(kind), AssetID: identifier}

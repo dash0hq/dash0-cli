@@ -59,22 +59,38 @@ Adding a CRUD command without wiring it into `apply` is incomplete work and will
 
 Concretely:
 
-1. Add the asset's normalized `kind` (and any CRD aliases, e.g. `PersesDashboard` for dashboards, `PrometheusRule` for check rules and recording rules) to `ValidKinds` in `internal/asset/kind.go`.
-2. Add an entry for the kind to `kinds` in `internal/asset/kinds.go`.
-   The entry is the one place that names the kind's behavior: `displayName` (see [asset kind display names](cli-naming-conventions.md#asset-kind-display-names)), `decodeHeader` (the name and identifier that validation and the dry run show), `apply` (parses the raw bytes, calls the `asset.Import<Asset>(...)` helper, and returns the applied assets), `plan` (parses the raw bytes the same way, calls the `asset.Plan<Asset>(...)` step, and returns what `diff` previews), and `idOnlyDelete` when `apply --since` must warn before it deletes a document identified by `dash0.com/id` alone.
-   `TestKinds_EveryValidKindHasEveryBehavior` fails for a kind in `ValidKinds` whose entry misses a behavior.
-3. `ParseDocumentHeader`, `KindDisplayName`, `apply`, and `diff` read the entry, so they need no change.
-4. Update the human-readable list of supported kinds in the `Long` description of `NewApplyCmd` in `internal/apply/apply.go`, and in the "unsupported kind" error message of `ValidateDocuments` in `internal/asset/validate.go`.
-5. If the asset has multiple schema versions (e.g., `apiVersion: v1alpha1` vs `v1alpha2`), validate the apiVersion during the validation phase using a `Detect<Asset>APIVersion` helper from `internal/asset/`, so a typo fails up front rather than mid-apply.
-6. Route the kind through `asset.RouteDocument` in `internal/asset/router.go`: build its `Identity` (`dash0.com/id`, `dash0.com/origin`, and the origin from `asset.InferOrigin`), add its parser to `routedParsers` so `apply` and `diff` check inferred origin collisions, and add the kind to `routedKinds` and `routedUpdateCommands` in `internal/apply/router_conformance_test.go`.
-   For an organization-level kind, add it to the switch in `asset.InferKindOrigin`, so its inferred origin uses no dataset.
-   For `apply --since`, add a case in `deleteAssetByKindAndIdentifier` in `internal/apply/since.go` that deletes at `routedDeleteKey`, and a case in `asset.GetRoutedAsset`, so a document without an id is deleted at its inferred origin.
-   For `update -f`, resolve the key with `asset.RouteUpdate`, check the stored origin, and clear the origin with `asset.ClearUpdateOrigin`, as the other routed kinds do.
-   The plan step sets the origin on a create and clears it before an update, and the import never POSTs.
-   `TestRouter_EveryKindFollowsTheSameOrder` fails for a kind in `ValidKinds` that is not in `routedKinds`.
-   `TestRoutedParsers_CoverEveryValidKind` fails for a kind in `ValidKinds` that has no parser in `routedParsers`.
+Adding a kind means adding one entry to `kinds` in `internal/asset/kinds.go`, and its normalized `kind` (and any CRD aliases, e.g. `PersesDashboard` for dashboards, `PrometheusRule` for check rules and recording rules) to `ValidKinds` next to it, in the order messages name the kinds.
+`apply`, `apply --dry-run`, `apply --since`, `diff`, and validation read the entry, so `internal/apply`, `internal/diff`, and `internal/git` need no change.
+
+1. Fill in the entry.
+   - `displayName`: the name in output (see [asset kind display names](cli-naming-conventions.md#asset-kind-display-names)).
+   - `documentKind`: the kind as a document writes it, for the "unsupported kind" error.
+   - `applyHelp`: the kind's line in `dash0 apply --help`.
+   - `decodeHeader`: the name and identifier that validation and the dry run show.
+   - `route`: the parser that builds the kind's `Identity` (`dash0.com/id`, `dash0.com/origin`, and the origin from `asset.InferOrigin`) for `asset.RouteDocument`, so `apply` and `diff` check inferred origin collisions and `--since` reads the identifier `apply` writes at. A kind with its own rule, as datasets, AWS metric scrape configs, and AutoMerge settings, sets `identifier` instead.
+   - `orgLevel`: set for an organization-level kind, so its inferred origin uses no dataset.
+   - `apply`: parses the raw bytes, calls the `asset.Import<Asset>(...)` helper, and returns the applied assets.
+   - `plan`: parses the raw bytes the same way, calls the `asset.Plan<Asset>(...)` step, and returns what `diff` previews. The plan step sets the origin on a create and clears it before an update, and the import never POSTs.
+   - `delete`: for `apply --since`, the read before the delete (so a document without an id is deleted at its inferred origin), the delete call, and the note when agent mode must pass `--force`.
+   - `idOnlyDelete`: set when `apply --since` must warn before it deletes a document identified by `dash0.com/id` alone.
+2. If the asset has multiple schema versions (e.g., `apiVersion: v1alpha1` vs `v1alpha2`), validate the apiVersion during the validation phase using a `Detect<Asset>APIVersion` helper from `internal/asset/`, so a typo fails up front rather than mid-apply.
+3. For `update -f`, resolve the key with `asset.RouteUpdate`, check the stored origin, and clear the origin with `asset.ClearUpdateOrigin`, as the other routed kinds do.
+4. Add the kind to `routedKinds` and `routedUpdateCommands` in `internal/apply/router_conformance_test.go`.
    A kind whose id is required, as for datasets, sets its own case table in `routedKind.cases`.
-7. `TestParseDocumentHeader_DecodesEveryValidKind`, `TestApplyDocument_AppliesEveryValidKind`, and `TestPlanDocument_PlansEveryKindApplyAccepts` check the entry from step 2 end to end.
+
+These tests fail for a kind that misses a step:
+
+- `TestKinds_EveryValidKindHasEveryBehavior`: an entry without `displayName`, `documentKind`, `decodeHeader`, `apply`, `plan`, or `delete`, or without exactly one of `route` and `identifier`.
+- `TestValidKinds_MatchesTheKindsApplyAccepts`: a kind in `kinds` that is not in `ValidKinds`, or the reverse.
+- `TestRoutedParsers_CoverEveryValidKind`: a routed kind without `route`.
+- `TestRouter_EveryKindFollowsTheSameOrder`: a kind that is not in `routedKinds`.
+- `TestParseDocumentHeader_DecodesEveryValidKind`, `TestApplyDocument_AppliesEveryValidKind`, and `TestPlanDocument_PlansEveryKindApplyAccepts`: the entry, end to end.
+
+Some per-kind rules still live outside the entry, because they need state that `internal/asset` does not have:
+
+- `internal/apply` deletes a whole PrometheusRule per alert, and skips a check rule that the current files still declare, with the alerts and ids from the `--since` plan.
+- `internal/apply` applies datasets first and deletes them last.
+- `internal/git` expands a PrometheusRule into one deletion per alert, and collects the check rule ids the current files declare.
 
 The shared import logic lives in `internal/asset/<asset>.go` (an `Import<Asset>` function) so that `apply` and the dedicated `create` command call the same code path.
 

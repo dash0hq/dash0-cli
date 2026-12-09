@@ -22,7 +22,7 @@ func ValidateDocuments(documents []Document) (validationErrors, validationWarnin
 			// place to deliver it, so a created token's secret would be lost.
 			validationErrors = append(validationErrors, fmt.Sprintf("%s: apply does not support kind %q, because it cannot deliver a new token's secret; use `dash0 --experimental auth-tokens create -f <file> --secret-file <path>` instead", doc.Location(), doc.Kind))
 		} else if !IsValidKind(doc.Kind) {
-			validationErrors = append(validationErrors, fmt.Sprintf("%s: unsupported kind %q (supported: Dashboard, EphemeralDashboard, PersesDashboard, CheckRule, PrometheusRule, SyntheticCheck, SLO, View, Dash0SpamFilter, Dash0NotificationChannel, Dash0Team, Dash0TimeSeriesAggregation, Dash0SignalToMetrics, Dash0Sampling, Dash0TelemetryTransformationRule, Dash0Dataset, Dash0Skill, Dash0AwsMetricScrapeConfig, Dash0AwsLogGroupInstrumentationPolicy, Dash0GenerativeAiEvaluation, DarkplaneRepositorySettings)", doc.Location(), doc.Kind))
+			validationErrors = append(validationErrors, fmt.Sprintf("%s: unsupported kind %q (supported: %s)", doc.Location(), doc.Kind, supportedDocumentKinds()))
 		} else if NormalizeKind(doc.Kind) == "telemetrytransformationrule" {
 			if _, err := ParseTelemetryTransformationRule(doc.Raw); err != nil {
 				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), err))
@@ -296,4 +296,13 @@ func ValidatePrometheusRule(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// supportedDocumentKinds names every kind apply accepts, as documents write it.
+func supportedDocumentKinds() string {
+	names := make([]string, len(ValidKinds))
+	for i, kind := range ValidKinds {
+		names[i] = kinds[kind].documentKind
+	}
+	return strings.Join(names, ", ")
 }
