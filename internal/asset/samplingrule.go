@@ -22,44 +22,10 @@ const SamplingRuleDisplayKind = "Sampling rule"
 // then refuses to load it, and the rule silently stops matching.
 const samplingRuleMaxMatchingConditions = 32
 
-// GetSamplingRuleOrigin extracts the dash0.com/origin label. The API client
-// ships accessors for the id, name, and dataset labels, but not this one.
-func GetSamplingRuleOrigin(rule *dash0api.SamplingDefinition) string {
-	if rule == nil || rule.Metadata.Labels == nil || rule.Metadata.Labels.Dash0Comorigin == nil {
-		return ""
-	}
-	return *rule.Metadata.Labels.Dash0Comorigin
-}
-
-// SamplingRuleKey returns the identifier ImportSamplingRule upserts by: the
-// dash0.com/origin label, else the dash0.com/id label, else "".
-func SamplingRuleKey(rule *dash0api.SamplingDefinition) string {
-	return PreferredKey(SamplingRuleKeys(rule))
-}
-
 // SamplingRuleDeleteNote says what deleting a sampling rule does, for the
 // confirmation prompt and the agent-mode refusal.
 const SamplingRuleDeleteNote = "The delete is permanent: Dash0 drops the traces that only this rule kept, " +
 	"and deleting the last enabled rule of a dataset turns sampling off."
-
-// SamplingRuleKeys lets the shared key rules resolve a sampling rule's
-// identifiers: the client gives SamplingDefinition no UpsertKeys. Sampling
-// rules upsert by origin, with the id as the fallback. Read it before
-// ClearUpdateOrigin, which clears the origin.
-func SamplingRuleKeys(rule *dash0api.SamplingDefinition) dash0api.AssetMetadata {
-	return samplingRuleKeys{
-		origin: GetSamplingRuleOrigin(rule),
-		id:     dash0api.GetSamplingRuleID(rule),
-		name:   dash0api.GetSamplingRuleName(rule),
-	}
-}
-
-type samplingRuleKeys struct{ origin, id, name string }
-
-func (k samplingRuleKeys) GetOrigin() string                 { return k.origin }
-func (k samplingRuleKeys) GetID() string                     { return k.id }
-func (k samplingRuleKeys) GetName() string                   { return k.name }
-func (k samplingRuleKeys) UpsertKeys() (byOrigin, byID bool) { return true, true }
 
 // ParseSamplingRule decodes a sampling rule document and checks what the API
 // would accept but what could never work, before any API call. apply runs it
@@ -238,7 +204,7 @@ func SamplingRuleUsesOrigin(data []byte) (bool, error) {
 	if err := dash0yaml.Unmarshal(data, &rule); err != nil {
 		return false, fmt.Errorf("failed to decode sampling rule: %w", err)
 	}
-	return GetSamplingRuleOrigin(&rule) != "", nil
+	return rule.GetOrigin() != "", nil
 }
 
 // ImportSamplingRule creates or updates a sampling rule through RouteDocument.
@@ -296,7 +262,7 @@ func PlanSamplingRule(ctx context.Context, apiClient dash0api.Client, rule *dash
 	get := func(ctx context.Context, key string) (*dash0api.SamplingDefinition, error) {
 		return apiClient.GetSamplingRule(ctx, key, dataset)
 	}
-	route, err := RouteDocument(ctx, identity, get, GetSamplingRuleOrigin)
+	route, err := RouteDocument(ctx, identity, get, dash0api.GetSamplingRuleOrigin)
 	plan := ImportPlan{Key: route.Key, Action: ActionCreated, Proposed: rule}
 	if route.Key != identity.ID {
 		dash0api.ClearSamplingRuleID(rule)
@@ -321,12 +287,10 @@ func PlanSamplingRule(ctx context.Context, apiClient dash0api.Client, rule *dash
 }
 
 // SamplingRuleIdentity returns what RouteDocument routes a sampling rule by.
-// The client gives SamplingDefinition no GetOrigin, so the labels are read
-// here.
 func SamplingRuleIdentity(rule *dash0api.SamplingDefinition, dataset *string) Identity {
 	return Identity{
-		ID:       dash0api.GetSamplingRuleID(rule),
-		Origin:   GetSamplingRuleOrigin(rule),
+		ID:       rule.GetID(),
+		Origin:   rule.GetOrigin(),
 		Inferred: InferKindOrigin("sampling", rule.Metadata.Name, dataset),
 	}
 }

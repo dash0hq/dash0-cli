@@ -175,9 +175,6 @@ func CheckStoredOrigin(key string, identity Identity, stored any) error {
 	}
 	var origin string
 	switch asset := stored.(type) {
-	case *dash0api.SamplingDefinition:
-		// The client gives SamplingDefinition no GetOrigin method.
-		origin = GetSamplingRuleOrigin(asset)
 	case *dash0api.PrometheusAlertRule:
 		origin = CheckRuleStoredOrigin(asset)
 	case interface{ GetOrigin() string }:

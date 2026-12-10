@@ -61,7 +61,7 @@ func runUpdate(ctx context.Context, args []string, flags *asset.FileInputFlags) 
 		return err
 	}
 
-	updateKey := asset.UpdateKey{Noun: assetType, Upsert: asset.SamplingRuleKeys(rule)}
+	updateKey := asset.UpdateKey{Noun: assetType, Upsert: rule}
 	identity := asset.SamplingRuleIdentity(rule, nil)
 	if err := asset.CheckRouteUpdate(args, updateKey, identity); err != nil {
 		return err

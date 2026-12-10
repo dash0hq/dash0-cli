@@ -47,19 +47,14 @@ func parseSampling(t *testing.T, labels, spec string) *dash0api.SamplingDefiniti
 	return rule
 }
 
-func TestGetSamplingRuleOrigin(t *testing.T) {
-	assert.Equal(t, samplingTestOrigin, GetSamplingRuleOrigin(parseSampling(t, "    dash0.com/origin: "+samplingTestOrigin+"\n", samplingSpec)))
-	assert.Empty(t, GetSamplingRuleOrigin(parseSampling(t, "    dash0.com/id: "+samplingTestID+"\n", samplingSpec)))
-	assert.Empty(t, GetSamplingRuleOrigin(&dash0api.SamplingDefinition{}))
-	assert.Empty(t, GetSamplingRuleOrigin(nil))
-}
-
-func TestSamplingRuleKey(t *testing.T) {
+// The client's AssetMetadata on SamplingDefinition must keep upserting by
+// origin first and id second, or apply and update route to the wrong key.
+func TestSamplingRule_PreferredKey(t *testing.T) {
 	both := "    dash0.com/origin: " + samplingTestOrigin + "\n    dash0.com/id: " + samplingTestID + "\n"
-	assert.Equal(t, samplingTestOrigin, SamplingRuleKey(parseSampling(t, both, samplingSpec)), "origin wins over id")
-	assert.Equal(t, samplingTestID, SamplingRuleKey(parseSampling(t, "    dash0.com/id: "+samplingTestID+"\n", samplingSpec)))
-	assert.Empty(t, SamplingRuleKey(parseSampling(t, "", samplingSpec)))
-	assert.Empty(t, SamplingRuleKey(nil))
+	assert.Equal(t, samplingTestOrigin, PreferredKey(parseSampling(t, both, samplingSpec)), "origin wins over id")
+	assert.Equal(t, samplingTestID, PreferredKey(parseSampling(t, "    dash0.com/id: "+samplingTestID+"\n", samplingSpec)))
+	assert.Empty(t, PreferredKey(parseSampling(t, "", samplingSpec)))
+	assert.Empty(t, PreferredKey((*dash0api.SamplingDefinition)(nil)))
 }
 
 func TestParseSamplingRule_RequiresEnabled(t *testing.T) {
@@ -294,7 +289,7 @@ func TestPlanSamplingRule_ByOrigin(t *testing.T) {
 		assert.Equal(t, ActionCreated, plan.Action)
 		assert.Empty(t, dash0api.GetSamplingRuleID(rule), "the path selects the rule, so the body carries no id")
 		assert.Empty(t, dash0api.GetSamplingRuleDataset(rule), "the dataset label would win over --dataset")
-		assert.Empty(t, GetSamplingRuleOrigin(rule))
+		assert.Empty(t, rule.GetOrigin())
 	})
 	t.Run("existing origin is an update", func(t *testing.T) {
 		stored := storedSamplingRule(samplingTestID, true)
