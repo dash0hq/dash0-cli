@@ -1250,13 +1250,13 @@ Apply asset definitions from a file, directory, or stdin.
 If an asset already exists, matched by its kind-specific origin or ID, it is updated; otherwise it is created where that kind supports creation.
 
 ```bash
-dash0 apply -f <file|directory> [--dry-run] [--since <ref> [--force] [--accept-non-ancestor-ref]]
+dash0 apply -f <file|directory> [--dry-run[=client|server]] [--since <ref> [--force] [--accept-non-ancestor-ref]]
 ```
 
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--file` | `-f` | Path to a YAML/JSON file, a directory, or `-` for stdin |
-| `--dry-run` | | Validate without applying |
+| `--dry-run` | | Apply nothing. `client`, the default for a bare `--dry-run`, validates locally; `server` also has Dash0 check every write |
 | `--since` | | [experimental] Delete assets removed from `-f`'s contents since this git ref (requires `--experimental`/`-X`) |
 | `--force` | | Skip the confirmation prompt for deletions triggered by `--since`; also accepts a non-ancestor `--since` ref |
 | `--accept-non-ancestor-ref` | | Accept a non-ancestor `--since` ref on its own, without also skipping the per-deletion confirmation prompt |
@@ -1463,6 +1463,24 @@ $ dash0 apply -f assets.yaml --dry-run
 Dry run: 1 document validated
   * Apply Dashboard "Production Overview" (a1b2c3d4-5678-90ab-cdef-1234567890ab)
 ```
+
+`--dry-run` and `--dry-run=client` validate the documents locally and send nothing to Dash0.
+They cannot catch what only Dash0 checks, such as permissions, limits, conflicts with stored assets, and annotation templates.
+
+`--dry-run=server` also sends every write to Dash0 as a dry run: Dash0 runs every check of the write, answers with what the write would return, and stores nothing.
+Every document Dash0 rejects is reported, not only the first, and the command fails:
+
+```bash
+$ dash0 apply -f alerts/ --dry-run=server
+alerts/disk.yaml: Check rule "Disk almost full" would be created
+Error: dry run: Dash0 rejected 1 document:
+alerts/edge.yaml:1 (CheckRule): invalid request (status: 400):
+  template: description:1: undefined variable "$annotations"
+```
+
+Check rules (including the alerting and recording rules of a PrometheusRule), dashboards, views, synthetic checks, notification channels, signal-to-metrics rules, SLOs, sampling rules, time series aggregations, spam filters and telemetry transformation rules have a server dry run.
+A document of any other kind, such as a dataset, a team, an Agent0 skill, an eval, an AWS integration setting or Darkplane repository settings, is validated locally only, with a warning, and no write is sent for it.
+`--dry-run=server` cannot be combined with `--since` yet.
 
 #### `apply --since` (experimental)
 
@@ -1731,7 +1749,7 @@ dash0 --experimental diff -f <file|directory> [--since <ref>]
 | `--file` | `-f` | Path to a YAML/JSON file, a directory, or `-` for stdin |
 | `--since` | | Also preview deletions: assets removed from `-f`'s contents since this git ref |
 
-Unlike `apply --dry-run`, `diff` fetches each document's current state from Dash0 first, at the key `apply` writes it at, so it can tell a create from an update accurately — `--dry-run` is local-only and cannot make that distinction.
+Unlike `apply --dry-run`, `diff` fetches each document's current state from Dash0 first, at the key `apply` writes it at, so it can tell a create from an update accurately — `--dry-run=client` is local-only and cannot make that distinction.
 For an update, `diff` prints a unified diff between the fetched state and the local definition, identical in format to `dashboards update`'s own diff output.
 A document without `dash0.com/id` or `dash0.com/origin` is read at its [inferred origin](#routing-rule), so an asset that `apply` already wrote there shows as an update, or as no change.
 A document that matches no existing asset is reported as a create.

@@ -8,7 +8,7 @@ Apply asset definitions from a file, directory, or stdin.
 If an asset already exists, matched by its kind-specific origin or ID, it is updated; otherwise it is created where that kind supports creation.
 
 ```bash
-dash0 apply -f <file|directory> [--dry-run] [--since <ref> [--force] [--accept-non-ancestor-ref]]
+dash0 apply -f <file|directory> [--dry-run[=client|server]] [--since <ref> [--force] [--accept-non-ancestor-ref]]
 ```
 
 _For the exact, always-current flag list, run `dash0 --agent-mode apply --help`._
@@ -215,6 +215,24 @@ $ dash0 apply -f assets.yaml --dry-run
 Dry run: 1 document validated
   * Apply Dashboard "Production Overview" (a1b2c3d4-5678-90ab-cdef-1234567890ab)
 ```
+
+`--dry-run` and `--dry-run=client` validate the documents locally and send nothing to Dash0.
+They cannot catch what only Dash0 checks, such as permissions, limits, conflicts with stored assets, and annotation templates.
+
+`--dry-run=server` also sends every write to Dash0 as a dry run: Dash0 runs every check of the write, answers with what the write would return, and stores nothing.
+Every document Dash0 rejects is reported, not only the first, and the command fails:
+
+```bash
+$ dash0 apply -f alerts/ --dry-run=server
+alerts/disk.yaml: Check rule "Disk almost full" would be created
+Error: dry run: Dash0 rejected 1 document:
+alerts/edge.yaml:1 (CheckRule): invalid request (status: 400):
+  template: description:1: undefined variable "$annotations"
+```
+
+Check rules (including the alerting and recording rules of a PrometheusRule), dashboards, views, synthetic checks, notification channels, signal-to-metrics rules, SLOs, sampling rules, time series aggregations, spam filters and telemetry transformation rules have a server dry run.
+A document of any other kind, such as a dataset, a team, an Agent0 skill, an eval, an AWS integration setting or Darkplane repository settings, is validated locally only, with a warning, and no write is sent for it.
+`--dry-run=server` cannot be combined with `--since` yet.
 
 #### `apply --since` (experimental)
 
