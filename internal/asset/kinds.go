@@ -593,7 +593,10 @@ func init() {
 			// consent, which only `aws-log-group-policies delete --remove-forwarding` gives.
 			delete: &DeleteBehavior{
 				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
-					_, err := DeleteAwsLogGroupPolicy(ctx, apiClient, key, dash0api.AwsLogGroupPolicyDispositionKeep)
+					alreadyDeleted, err := DeleteAwsLogGroupPolicy(ctx, apiClient, key, dash0api.AwsLogGroupPolicyDispositionKeep)
+					if err == nil && alreadyDeleted {
+						return ErrAlreadyDeleted
+					}
 					return err
 				},
 			},

@@ -2780,7 +2780,7 @@ func TestApply_Since_RemovedAwsLogGroupPolicyIsDeletedWithKeep(t *testing.T) {
 
 			var cmdErr error
 			var output string
-			_ = testutil.CaptureStderr(t, func() {
+			stderr := testutil.CaptureStderr(t, func() {
 				output = testutil.CaptureStdout(t, func() {
 					cmdErr = cmd.Execute()
 				})
@@ -2788,11 +2788,16 @@ func TestApply_Since_RemovedAwsLogGroupPolicyIsDeletedWithKeep(t *testing.T) {
 
 			require.NoError(t, cmdErr)
 			del := findRequest(server.Requests(), http.MethodDelete, apiPathAwsLogGroupPolicy)
+			if tc.stored != "awsloggrouppolicies/get_active.json" {
+				assert.Contains(t, stderr, "was already deleted")
+				assert.NotContains(t, output, "deleted")
+			} else {
+				assert.Contains(t, output, "deleted")
+			}
 			if tc.wantDelete == "" {
 				assert.Nil(t, del)
 				return
 			}
-			assert.Contains(t, output, "deleted")
 			require.NotNil(t, del)
 			assert.Equal(t, tc.wantDelete, del.Query)
 		})

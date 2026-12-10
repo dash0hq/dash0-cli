@@ -2,6 +2,7 @@ package apply
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -215,7 +216,7 @@ func deleteAssetByKindAndIdentifier(ctx context.Context, apiClient dash0api.Clie
 	}
 
 	ectx := client.ErrorContext{AssetType: asset.KindDisplayName(kind), AssetID: identifier}
-	if err == nil && softDeleted {
+	if (err == nil && softDeleted) || errors.Is(err, asset.ErrAlreadyDeleted) {
 		client.PrintAlreadyDeleted(ectx)
 		return true, nil
 	}

@@ -2,6 +2,7 @@ package asset
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -23,6 +24,10 @@ type DeleteBehavior struct {
 	// mode needs --force instead of confirming on its own.
 	AgentModeForceNote string
 }
+
+// ErrAlreadyDeleted is returned by a Delete that found the asset already
+// deleted, so --since reports it as already deleted rather than deleted.
+var ErrAlreadyDeleted = errors.New("already deleted")
 
 // DeleteBehaviorOf returns how --since deletes kind, and false for a kind it
 // cannot delete.
