@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Exercises the full CRUD cycle for sampling rules against a real Dash0
-# environment: create, get, list, update, export/reapply, delete.
+# environment: create, get, list, update (by origin, then by id),
+# export/reapply, delete.
 #
 # The fixture's origin is replaced with a unique one on every run, because
 # origins are unique per organization and the API upserts by PUT. A fixed
@@ -121,6 +122,59 @@ if ! echo "$NOOP_OUT" | grep -q "no changes"; then
   exit 1
 fi
 
+count_rules() {
+  "$DASH0" sampling-rules list --all -o json | jq --arg o "$ORIGIN" '[.[] | select(.metadata.labels["dash0.com/origin"] == $o)] | length'
+}
+
+echo "--- Step 7a: Update with the origin only (no id) updates the existing rule ---"
+ORIGIN_ONLY_FILE="${TMPDIR}/rule-origin-only.yaml"
+yq '.spec.rateLimit.rate = 75 | del(.metadata.labels."dash0.com/id")' "$YAML_FILE" > "$ORIGIN_ONLY_FILE"
+ORIGIN_ONLY_OUT=$("$DASH0" sampling-rules update -f "$ORIGIN_ONLY_FILE")
+echo "$ORIGIN_ONLY_OUT"
+if ! echo "$ORIGIN_ONLY_OUT" | grep -q -- "+    rate: 75"; then
+  echo "FAIL: update by origin did not show the new rate limit"
+  exit 1
+fi
+ORIGIN_ONLY_ID=$("$DASH0" sampling-rules get "$ORIGIN" -o json | jq -r '.metadata.labels["dash0.com/id"]')
+if [ "$ORIGIN_ONLY_ID" != "$ID" ]; then
+  echo "FAIL: update by origin changed the id from '$ID' to '$ORIGIN_ONLY_ID'"
+  exit 1
+fi
+COUNT=$(count_rules)
+if [ "$COUNT" != "1" ]; then
+  echo "FAIL: expected exactly 1 record with origin '$ORIGIN' after update by origin, got $COUNT"
+  exit 1
+fi
+
+echo "--- Step 7b: Update with the id only (no origin) updates the existing rule ---"
+ID_ONLY_FILE="${TMPDIR}/rule-id-only.yaml"
+ID="$ID" yq '
+  .spec.rateLimit.rate = 25 |
+  del(.metadata.labels."dash0.com/origin") |
+  .metadata.labels."dash0.com/id" = strenv(ID)
+' "$YAML_FILE" > "$ID_ONLY_FILE"
+ID_ONLY_OUT=$("$DASH0" sampling-rules update -f "$ID_ONLY_FILE")
+echo "$ID_ONLY_OUT"
+if ! echo "$ID_ONLY_OUT" | grep -q -- "+    rate: 25"; then
+  echo "FAIL: update by id did not show the new rate limit"
+  exit 1
+fi
+ID_ONLY_RATE=$("$DASH0" sampling-rules get "$ID" -o json | jq -r '.spec.rateLimit.rate')
+if [ "$ID_ONLY_RATE" != "25" ]; then
+  echo "FAIL: update by id did not store the new rate limit, got '$ID_ONLY_RATE'"
+  exit 1
+fi
+ID_ONLY_ORIGIN=$("$DASH0" sampling-rules get "$ID" -o json | jq -r '.metadata.labels["dash0.com/origin"]')
+if [ "$ID_ONLY_ORIGIN" != "$ORIGIN" ]; then
+  echo "FAIL: update by id changed the origin from '$ORIGIN' to '$ID_ONLY_ORIGIN'"
+  exit 1
+fi
+COUNT=$(count_rules)
+if [ "$COUNT" != "1" ]; then
+  echo "FAIL: expected exactly 1 record with origin '$ORIGIN' after update by id, got $COUNT"
+  exit 1
+fi
+
 echo "--- Step 8: Export and reapply round-trips cleanly ---"
 EXPORT_FILE="${TMPDIR}/rule-export.yaml"
 "$DASH0" sampling-rules get "$ORIGIN" -o yaml > "$EXPORT_FILE"
@@ -152,7 +206,7 @@ if GET_AFTER=$("$DASH0" sampling-rules get "$ORIGIN" 2>&1); then
   echo "$GET_AFTER"
   exit 1
 fi
-COUNT_AFTER=$("$DASH0" sampling-rules list --all -o json | jq --arg o "$ORIGIN" '[.[] | select(.metadata.labels["dash0.com/origin"] == $o)] | length')
+COUNT_AFTER=$(count_rules)
 if [ "$COUNT_AFTER" != "0" ]; then
   echo "FAIL: expected 0 records with origin '$ORIGIN' after delete, got $COUNT_AFTER"
   exit 1

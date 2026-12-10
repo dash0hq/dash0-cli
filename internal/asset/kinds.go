@@ -357,7 +357,7 @@ func init() {
 			applyHelp:    "Dash0Sampling (sampling rule)",
 			route:        parseRoutedSamplingRule,
 			decodeHeader: header(func(rule *dash0api.SamplingDefinition) (string, string) {
-				return dash0api.GetSamplingRuleName(rule), SamplingRuleKey(rule)
+				return dash0api.GetSamplingRuleName(rule), PreferredKey(rule)
 			}),
 			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {
 				rule, err := ParseSamplingRule(doc.Raw)
