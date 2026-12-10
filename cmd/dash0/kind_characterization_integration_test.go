@@ -66,21 +66,22 @@ func kindDocumentWith(t *testing.T, kind string, identifiers updateIdentifiers) 
 }
 
 var updateCommandByKind = map[string]string{
-	"dashboard":              "dashboards",
-	"checkrule":              "check-rules",
-	"syntheticcheck":         "synthetic-checks",
-	"slo":                    "slos",
-	"view":                   "views",
-	"spamfilter":             "spam-filters v1alpha1",
-	"notificationchannel":    "notification-channels",
-	"team":                   "teams",
-	"timeseriesaggregation":  "time-series-aggregations",
-	"dataset":                "datasets",
-	"skill":                  "agent0 skills",
-	"awsmetricscrapeconfig":  "aws-metric-scrape-configs",
-	"generativeaievaluation": "evals",
-	"signaltometrics":        "signal-to-metrics-rules",
-	"sampling":               "sampling-rules",
+	"dashboard":                        "dashboards",
+	"checkrule":                        "check-rules",
+	"syntheticcheck":                   "synthetic-checks",
+	"slo":                              "slos",
+	"view":                             "views",
+	"spamfilter":                       "spam-filters v1alpha1",
+	"notificationchannel":              "notification-channels",
+	"team":                             "teams",
+	"timeseriesaggregation":            "time-series-aggregations",
+	"dataset":                          "datasets",
+	"skill":                            "agent0 skills",
+	"awsmetricscrapeconfig":            "aws-metric-scrape-configs",
+	"awsloggroupinstrumentationpolicy": "aws-log-group-policies",
+	"generativeaievaluation":           "evals",
+	"signaltometrics":                  "signal-to-metrics-rules",
+	"sampling":                         "sampling-rules",
 }
 
 var kindUpsertsByOrigin = map[string]bool{
@@ -105,6 +106,8 @@ func changedKindDocument(t *testing.T, kind string) string {
 		return strings.Replace(kindDocument(t, kind), "expr: up\n", "expr: up + 1\n", 1)
 	case "darkplanerepositorysettings":
 		return strings.Replace(kindDocument(t, kind), "softThreshold: 75\n", "softThreshold: 80\n", 1)
+	case "awsloggroupinstrumentationpolicy":
+		return strings.Replace(kindDocument(t, kind), "rules: []\n", "rules:\n    - conditions:\n        - key: dash0.cloud.tags.team\n          operator: is\n          value: checkout\n", 1)
 	}
 	document := strings.ReplaceAll(kindDocument(t, kind), "name: checkout\n", "name: changed\n")
 	return strings.Replace(document, "namespaces: []\n", "namespaces:\n    - namespace: AWS/Lambda\n      metrics: [Errors]\n", 1)
@@ -131,6 +134,8 @@ func invalidKindDocument(t *testing.T, kind string) string {
 		return "kind: Dash0Skill\nmetadata:\n  labels:\n    dash0.com/origin: o\nspec:\n  files: []\n"
 	case "awsmetricscrapeconfig":
 		return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n  labels:\n    dash0.com/id: " + characterizationID + "\nspec: {}\n"
+	case "awsloggroupinstrumentationpolicy":
+		return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsLogGroupInstrumentationPolicy\nmetadata:\n  labels:\n    dash0.com/id: " + characterizationID + "\nspec: {}\n"
 	case "generativeaievaluation":
 		return "kind: Dash0GenerativeAiEvaluation\nmetadata:\n  name: checkout\n  labels:\n    dash0.com/origin: o\nspec:\n  enabled: true\n"
 	case "telemetrytransformationrule":
@@ -1817,6 +1822,41 @@ func TestApplySince_KindCharacterization(t *testing.T) {
 				},
 			},
 		},
+		"awsloggroupinstrumentationpolicy": {
+			dryRun: cliRun{
+				stdout: "Dry run: 0 documents from 0 files validated; 1 deletion pending due to --since '$REF'\n" +
+					"  id.yaml\n" +
+					"    * Delete AWS log-group policy \"<name>\" (11111111-1111-4111-8111-111111111111)\n",
+			},
+			dryRunJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"id.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"delete\",\n" +
+					"        \"kind\": \"AWS log-group policy\",\n" +
+					"        \"name\": \"\\u003cname\\u003e\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\",\n" +
+					"        \"since\": \"$REF\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+			},
+			diff: cliRun{
+				stdout: "id.yaml\n" +
+					"  Delete AWS log-group policy \"<name>\" (11111111-1111-4111-8111-111111111111)\n",
+				err: "1 difference pending",
+			},
+			apply: cliRun{
+				stdout: "AWS log-group policy \"<name>\" (11111111-1111-4111-8111-111111111111) deleted\n",
+				requests: []string{
+					"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111",
+					"DELETE /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111?disposition=keep&expectedRevision=0",
+				},
+			},
+		},
 		"darkplanerepositorysettings": {
 			dryRun: cliRun{
 				stdout: "Dry run: 0 documents from 0 files validated; 2 deletions pending due to --since '$REF'\n" +
@@ -1952,6 +1992,8 @@ func TestApplyValidation_KindCharacterization(t *testing.T) {
 			"Hint: set spec.enabled to true or false; without it the rule would be created disabled",
 		"telemetrytransformationrule": "validation failed with 1 error:\n" +
 			"  spec.priority must be 0, 100, 200, 300, or 400",
+		"awsloggroupinstrumentationpolicy": "validation failed with 1 error:\n" +
+			"  document 1: spec.rules is required; set it to [] for a policy that matches no log group",
 		"darkplanerepositorysettings": "validation failed with 1 error:\n" +
 			"  document 1: spec.triggerMode, spec.waitForChecks, spec.softThreshold, spec.softRiskCriteria required: an update replaces the whole settings spec, so export the current settings with 'get -o yaml' and edit that",
 	}
@@ -4028,6 +4070,97 @@ func TestApplyAndDiffOutput_KindCharacterization(t *testing.T) {
 					"GET /api/telemetry-transformation-rules/o?dataset=ds",
 					"PUT /api/telemetry-transformation-rules/o?dataset=ds {\"kind\":\"Dash0TelemetryTransformationRule\",\"metadata\":{\"labels\":{\"dash0.com/dataset\":\"ds\"},\"name\":\"changed\"},\"spec\":{\"context\":\"log\",\"display\":{\"name\":\"changed\"},\"enabled\":true,\"priority\":100,\"signal\":\"logs\",\"transformations\":[{\"name\":\"t\",\"statements\":[\"set(attributes[\\\"a\\\"], \\\"b\\\")\"]}]}}",
 				},
+			},
+		},
+		"awsloggroupinstrumentationpolicy": {
+			dryRun: cliRun{
+				stdout: "Dry run: 1 document validated\n" +
+					"  * Apply AWS log-group policy (11111111-1111-4111-8111-111111111111)\n",
+			},
+			dryRunJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"apply\",\n" +
+					"        \"kind\": \"AWS log-group policy\",\n" +
+					"        \"name\": \"\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+			},
+			diffCreate: cliRun{
+				stdout:   "Create AWS log-group policy (11111111-1111-4111-8111-111111111111)\n",
+				err:      "1 difference pending",
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111"},
+			},
+			diffCreateJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"create\",\n" +
+					"        \"kind\": \"AWS log-group policy\",\n" +
+					"        \"name\": \"\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+				err:      "1 difference pending",
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111"},
+			},
+			applyCreate: cliRun{
+				stdout:   "AWS log-group policy (11111111-1111-4111-8111-111111111111) created\n",
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111", "PUT /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsLogGroupInstrumentationPolicy\",\"metadata\":{\"labels\":{\"dash0.com/origin\":\"dash0-cli_f0d284d476f9a33d20698d054ff4b85c\",\"dash0.com/version\":\"0\"}},\"spec\":{\"rules\":[]}}"},
+			},
+			diffUpdate: cliRun{
+				stdout: "--- AWS log-group policy (before)\n" +
+					"+++ AWS log-group policy (after)\n" +
+					"@@ -1,2 +1,7 @@\n" +
+					" spec:\n" +
+					"   onNoLongerMatching: keep\n" +
+					"+  rules:\n" +
+					"+  - conditions:\n" +
+					"+    - key: dash0.cloud.tags.team\n" +
+					"+      operator: is\n" +
+					"+      value: checkout\n",
+				err:      "1 difference pending",
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111"},
+			},
+			diffUpdateJSON: cliRun{
+				stdout: "[\n" +
+					"  {\n" +
+					"    \"path\": \"$DIR/asset.yaml\",\n" +
+					"    \"changes\": [\n" +
+					"      {\n" +
+					"        \"op\": \"update\",\n" +
+					"        \"kind\": \"AWS log-group policy\",\n" +
+					"        \"name\": \"\",\n" +
+					"        \"originOrId\": \"11111111-1111-4111-8111-111111111111\"\n" +
+					"      }\n" +
+					"    ]\n" +
+					"  }\n" +
+					"]\n",
+				err:      "1 difference pending",
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111"},
+			},
+			applyUpdate: cliRun{
+				stdout: "--- AWS log-group policy (before)\n" +
+					"+++ AWS log-group policy (after)\n" +
+					"@@ -1,2 +1,7 @@\n" +
+					" spec:\n" +
+					"   onNoLongerMatching: keep\n" +
+					"+  rules:\n" +
+					"+  - conditions:\n" +
+					"+    - key: dash0.cloud.tags.team\n" +
+					"+      operator: is\n" +
+					"+      value: checkout\n",
+				requests: []string{"GET /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111", "PUT /api/aws-log-group-instrumentation-policies/11111111-1111-4111-8111-111111111111 {\"apiVersion\":\"dash0.com/v1alpha1\",\"kind\":\"Dash0AwsLogGroupInstrumentationPolicy\",\"metadata\":{\"labels\":{\"dash0.com/version\":\"0\"}},\"spec\":{\"rules\":[{\"conditions\":[{\"key\":\"dash0.cloud.tags.team\",\"operator\":\"is\",\"value\":\"checkout\"}]}]}}"},
 			},
 		},
 		"darkplanerepositorysettings": {

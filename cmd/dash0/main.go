@@ -16,6 +16,7 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/apply"
 	"github.com/dash0hq/dash0-cli/internal/authtokens"
 	"github.com/dash0hq/dash0-cli/internal/automerge"
+	"github.com/dash0hq/dash0-cli/internal/awsloggrouppolicies"
 	"github.com/dash0hq/dash0-cli/internal/awsmetricscrapeconfigs"
 	"github.com/dash0hq/dash0-cli/internal/checkrules"
 	"github.com/dash0hq/dash0-cli/internal/client"
@@ -91,6 +92,7 @@ func init() {
 	rootCmd.AddCommand(authtokens.NewAuthTokensCmd())
 	rootCmd.AddCommand(automerge.NewAutoMergeCmd())
 	rootCmd.AddCommand(awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd())
+	rootCmd.AddCommand(awsloggrouppolicies.NewAwsLogGroupPoliciesCmd())
 	rootCmd.AddCommand(rawapi.NewAPICmd())
 	rootCmd.AddCommand(checkrules.NewCheckRulesCmd())
 	rootCmd.AddCommand(failedchecks.NewFailedChecksCmd())

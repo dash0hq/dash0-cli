@@ -35,6 +35,7 @@ var Manifest = []ManifestEntry{
 	{"api", "references/api.md"},
 	{"auth-tokens", "references/auth-tokens.md"},
 	{"automerge", "references/automerge.md"},
+	{"aws-log-group-policies", "references/aws-log-group-policies.md"},
 	{"aws-metric-scrape-configs", "references/aws-metric-scrape-configs.md"},
 	{"check-rules", "references/check-rules.md"},
 	{"config", "references/config.md"},

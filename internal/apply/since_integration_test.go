@@ -2737,6 +2737,73 @@ func TestApply_Since_RemovedAwsMetricScrapeConfigIsCleared(t *testing.T) {
 	require.NotNil(t, findRequest(server.Requests(), http.MethodDelete, apiPathAwsScrapeConfig))
 }
 
+// Removing the file never removes forwarding: --since deletes with keep.
+func TestApply_Since_RemovedAwsLogGroupPolicyIsDeletedWithKeep(t *testing.T) {
+	cases := map[string]struct {
+		stored     string
+		wantDelete string
+	}{
+		"active policy": {stored: "awsloggrouppolicies/get_active.json", wantDelete: "disposition=keep&expectedRevision=3"},
+		// Repeating the keep restarts a cleanup that failed to start.
+		"policy deleted with keep": {stored: "awsloggrouppolicies/get_deleted.json", wantDelete: "disposition=keep&expectedRevision=4"},
+		// A keep would cancel the pending remove.
+		"policy deleted with remove": {stored: "awsloggrouppolicies/get_deleted_remove.json"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+
+			dir := t.TempDir()
+			runGitCmd(t, dir, "init", "-q", "-b", "main")
+			runGitCmd(t, dir, "config", "user.email", "test@example.com")
+			runGitCmd(t, dir, "config", "user.name", "Test")
+			runGitCmd(t, dir, "config", "commit.gpgsign", "false")
+
+			writeFileFixture(t, dir, "policy.yaml", awsLogGroupPolicyDoc)
+			runGitCmd(t, dir, "add", "-A")
+			runGitCmd(t, dir, "commit", "-q", "-m", "add policy")
+			before := strings.TrimSpace(runGitCmd(t, dir, "rev-parse", "HEAD"))
+
+			require.NoError(t, os.Remove(filepath.Join(dir, "policy.yaml")))
+			runGitCmd(t, dir, "add", "-A")
+			runGitCmd(t, dir, "commit", "-q", "-m", "remove policy")
+
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodGet, apiPathAwsLogGroupPolicy, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: tc.stored, Validator: testutil.RequireHeaders})
+			server.On(http.MethodDelete, apiPathAwsLogGroupPolicy, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: "awsloggrouppolicies/get_deleted.json", Validator: testutil.RequireHeaders})
+
+			cmd := newSinceTestCmd()
+			cmd.SetArgs([]string{
+				"-f", dir, "--since", before, "--force", "--experimental",
+				"--api-url", server.URL, "--auth-token", testAuthToken,
+			})
+
+			var cmdErr error
+			var output string
+			stderr := testutil.CaptureStderr(t, func() {
+				output = testutil.CaptureStdout(t, func() {
+					cmdErr = cmd.Execute()
+				})
+			})
+
+			require.NoError(t, cmdErr)
+			del := findRequest(server.Requests(), http.MethodDelete, apiPathAwsLogGroupPolicy)
+			if tc.stored != "awsloggrouppolicies/get_active.json" {
+				assert.Contains(t, stderr, "was already deleted")
+				assert.NotContains(t, output, "deleted")
+			} else {
+				assert.Contains(t, output, "deleted")
+			}
+			if tc.wantDelete == "" {
+				assert.Nil(t, del)
+				return
+			}
+			require.NotNil(t, del)
+			assert.Equal(t, tc.wantDelete, del.Query)
+		})
+	}
+}
+
 func TestApply_Since_DeletesRemovedEval(t *testing.T) {
 	testutil.SetupTestEnv(t)
 

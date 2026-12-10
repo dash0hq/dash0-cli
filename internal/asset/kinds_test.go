@@ -63,7 +63,7 @@ func TestValidKinds_MatchesTheKindsApplyAccepts(t *testing.T) {
 }
 
 func TestSupportedDocumentKinds(t *testing.T) {
-	assert.Equal(t, "Dashboard, EphemeralDashboard, PersesDashboard, CheckRule, PrometheusRule, SyntheticCheck, SLO, View, Dash0SpamFilter, Dash0NotificationChannel, Dash0Team, Dash0TimeSeriesAggregation, Dash0SignalToMetrics, Dash0Sampling, Dash0TelemetryTransformationRule, Dash0Dataset, Dash0Skill, Dash0AwsMetricScrapeConfig, Dash0GenerativeAiEvaluation, DarkplaneRepositorySettings", supportedDocumentKinds())
+	assert.Equal(t, "Dashboard, EphemeralDashboard, PersesDashboard, CheckRule, PrometheusRule, SyntheticCheck, SLO, View, Dash0SpamFilter, Dash0NotificationChannel, Dash0Team, Dash0TimeSeriesAggregation, Dash0SignalToMetrics, Dash0Sampling, Dash0TelemetryTransformationRule, Dash0Dataset, Dash0Skill, Dash0AwsMetricScrapeConfig, Dash0AwsLogGroupInstrumentationPolicy, Dash0GenerativeAiEvaluation, DarkplaneRepositorySettings", supportedDocumentKinds())
 }
 
 func TestApplyHelpKinds(t *testing.T) {
@@ -84,6 +84,7 @@ func TestApplyHelpKinds(t *testing.T) {
   - Dash0Dataset
   - Dash0Skill (Agent0 custom skill)
   - Dash0AwsMetricScrapeConfig
+  - Dash0AwsLogGroupInstrumentationPolicy
   - Dash0GenerativeAiEvaluation (eval)
   - DarkplaneRepositorySettings (AutoMerge settings of a repository)
 `, ApplyHelpKinds())

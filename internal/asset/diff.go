@@ -211,6 +211,13 @@ func marshalForDiff(asset any) (string, error) {
 		}
 		normalizeAwsMetricScrapeConfigForDiff(&c)
 		stripped = &c
+	case *dash0api.AwsLogGroupInstrumentationPolicy:
+		var p dash0api.AwsLogGroupInstrumentationPolicy
+		if err := dash0yaml.Unmarshal(jsonBytes, &p); err != nil {
+			return "", fmt.Errorf("failed to unmarshal AWS log-group policy: %w", err)
+		}
+		normalizeAwsLogGroupPolicyForDiff(&p)
+		stripped = &p
 	case *dash0api.RepositorySettingsDefinition:
 		// Only the spec is written; the server sets the metadata and bumps the version on every write.
 		var s dash0api.RepositorySettingsDefinition

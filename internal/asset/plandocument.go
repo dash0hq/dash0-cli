@@ -339,6 +339,18 @@ func previewAwsMetricScrapeConfig(ctx context.Context, apiClient dash0api.Client
 	return []PlannedAsset{{DisplayKind: AwsMetricScrapeConfigKind, Name: dash0api.GetAwsMetricScrapeConfigName(cfg), Plan: plan}}, nil
 }
 
+func previewAwsLogGroupPolicy(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string, _ bool) ([]PlannedAsset, error) {
+	policy, _, err := ParseAwsLogGroupPolicy(doc.Raw)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := PlanAwsLogGroupPolicy(ctx, apiClient, policy, doc.ID)
+	if err != nil {
+		return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "AWS integration", AssetID: doc.ID})
+	}
+	return []PlannedAsset{{DisplayKind: AwsLogGroupPolicyKind, Name: dash0api.GetAwsLogGroupInstrumentationPolicyName(policy), Plan: plan}}, nil
+}
+
 func previewGenerativeAiEvaluation(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string, inNewDataset bool) ([]PlannedAsset, error) {
 	var evaluation dash0api.GenerativeAiEvaluationDefinition
 	if err := dash0yaml.Unmarshal(doc.Raw, &evaluation); err != nil {

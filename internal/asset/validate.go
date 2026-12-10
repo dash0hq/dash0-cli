@@ -90,15 +90,24 @@ func ValidateDocuments(documents []Document) (validationErrors, validationWarnin
 			if _, err := ParseGenerativeAiEvaluation(doc.Raw); err != nil {
 				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), err.Error()))
 			}
-		} else if NormalizeKind(doc.Kind) == "awsmetricscrapeconfig" {
-			// A missing spec.namespaces would be sent as [] and stop all
-			// scraping, so the document is validated before anything is applied.
-			_, warnings, err := ParseAwsMetricScrapeConfig(doc.Raw)
+		} else if kind := NormalizeKind(doc.Kind); kind == "awsmetricscrapeconfig" || kind == "awsloggroupinstrumentationpolicy" {
+			// A missing spec.namespaces or spec.rules would be sent as [] and stop
+			// all scraping or forwarding, so the document is validated before
+			// anything is applied.
+			var warnings []string
+			var err error
+			missingID := ErrAwsMetricScrapeConfigMissingID
+			if kind == "awsloggroupinstrumentationpolicy" {
+				_, warnings, err = ParseAwsLogGroupPolicy(doc.Raw)
+				missingID = ErrAwsLogGroupPolicyMissingID
+			} else {
+				_, warnings, err = ParseAwsMetricScrapeConfig(doc.Raw)
+			}
 			switch {
 			case err != nil:
 				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), err.Error()))
 			case doc.ID == "":
-				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), ErrAwsMetricScrapeConfigMissingID.Error()))
+				validationErrors = append(validationErrors, fmt.Sprintf("%s: %s", doc.Location(), missingID.Error()))
 			default:
 				// The client rejects a non-UUID id only when it sends the request,
 				// which would be after the documents before this one were applied.

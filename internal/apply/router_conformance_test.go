@@ -20,6 +20,7 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/agent0"
 	"github.com/dash0hq/dash0-cli/internal/asset"
 	"github.com/dash0hq/dash0-cli/internal/automerge"
+	"github.com/dash0hq/dash0-cli/internal/awsloggrouppolicies"
 	"github.com/dash0hq/dash0-cli/internal/awsmetricscrapeconfigs"
 	"github.com/dash0hq/dash0-cli/internal/checkrules"
 	"github.com/dash0hq/dash0-cli/internal/dashboards"
@@ -211,6 +212,16 @@ var routedKinds = map[string]routedKind{
 			return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsMetricScrapeConfig\nmetadata:\n" + labels + "spec:\n  namespaces: []\n"
 		},
 	},
+	"awsloggroupinstrumentationpolicy": {
+		// The integration id is the only key. A 404 is an integration without
+		// a policy, which the write creates with the origin.
+		path: "/api/aws-log-group-instrumentation-policies", fixture: "awsloggrouppolicies/get_active.json", orgLevel: true,
+		inferName: awsIntegrationID,
+		cases:     awsLogGroupPolicyRouterCases,
+		document: func(labels string) string {
+			return "apiVersion: dash0.com/v1alpha1\nkind: Dash0AwsLogGroupInstrumentationPolicy\nmetadata:\n" + labels + "spec:\n  rules: []\n"
+		},
+	},
 	"darkplanerepositorysettings": {
 		// The repository id, or the slug it resolves to, is the only key. The
 		// CLI cannot add a repository, and the settings have no origin.
@@ -392,6 +403,47 @@ var awsMetricScrapeConfigRouterCases = []routerCase{
 	},
 }
 
+// awsLogGroupPolicyRouterCases are the rule of the policy: it is written at its
+// integration id, and created with the origin when the integration has none.
+var awsLogGroupPolicyRouterCases = []routerCase{
+	{
+		name:   "id hit",
+		labels: map[string]string{"dash0.com/id": awsIntegrationID},
+		stored: map[string]string{awsIntegrationID: "o"},
+		want:   []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+	},
+	{
+		name:   "id hit, same origin in the document",
+		labels: map[string]string{"dash0.com/id": awsIntegrationID, "dash0.com/origin": "o"},
+		stored: map[string]string{awsIntegrationID: "o"},
+		want:   []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+	},
+	{
+		name:         "no policy yet, origin in the document",
+		labels:       map[string]string{"dash0.com/id": awsIntegrationID, "dash0.com/origin": "o"},
+		want:         []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+		createOrigin: "o",
+	},
+	{
+		name:         "no policy yet, no origin in the document",
+		labels:       map[string]string{"dash0.com/id": awsIntegrationID},
+		want:         []string{"GET " + awsIntegrationID, "PUT " + awsIntegrationID},
+		createOrigin: inferredKey,
+	},
+	{
+		name:    "id with a differing stored origin",
+		labels:  map[string]string{"dash0.com/id": awsIntegrationID, "dash0.com/origin": "o"},
+		stored:  map[string]string{awsIntegrationID: "other"},
+		want:    []string{"GET " + awsIntegrationID},
+		wantErr: `has origin "other" in Dash0`,
+	},
+	{
+		name:    "no identifier",
+		labels:  map[string]string{"dash0.com/origin": "o"},
+		wantErr: `requires metadata.labels["dash0.com/id"]`,
+	},
+}
+
 const automergeRepositoryID = "0b7f1c2e-4a5d-4e8f-9c61-2d3a4b5c6d7e"
 
 // darkplaneRepositorySettingsRouterCases are the own rule of AutoMerge
@@ -545,26 +597,27 @@ type routedUpdateCommand struct {
 
 // routedUpdateCommands is the `update -f` command of each kind in routedKinds.
 var routedUpdateCommands = map[string]routedUpdateCommand{
-	"dashboard":                   {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
-	"ephemeraldashboard":          {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
-	"team":                        {teams.NewTeamsCmd, []string{"-X", "teams", "update"}},
-	"notificationchannel":         {notificationchannels.NewNotificationChannelsCmd, []string{"-X", "notification-channels", "update"}},
-	"timeseriesaggregation":       {timeseriesaggregations.NewTimeSeriesAggregationsCmd, []string{"time-series-aggregations", "update"}},
-	"spamfilter":                  {spamfilters.NewSpamFiltersCmd, []string{"spam-filters", "update"}},
-	"slo":                         {slos.NewSlosCmd, []string{"slos", "update"}},
-	"generativeaievaluation":      {evals.NewEvalsCmd, []string{"-X", "evals", "update"}},
-	"signaltometrics":             {signaltometricsrules.NewSignalToMetricsRulesCmd, []string{"signal-to-metrics-rules", "update"}},
-	"sampling":                    {samplingrules.NewSamplingRulesCmd, []string{"sampling-rules", "update"}},
-	"telemetrytransformationrule": {telemetrytransformationrules.NewTelemetryTransformationRulesCmd, []string{"telemetry-transformation-rules", "update"}},
-	"skill":                       {agent0.NewAgent0Cmd, []string{"-X", "agent0", "skills", "update"}},
-	"view":                        {views.NewViewsCmd, []string{"views", "update"}},
-	"syntheticcheck":              {syntheticchecks.NewSyntheticChecksCmd, []string{"synthetic-checks", "update"}},
-	"checkrule":                   {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
-	"persesdashboard":             {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
-	"prometheusrule":              {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
-	"dataset":                     {datasets.NewDatasetsCmd, []string{"-X", "datasets", "update"}},
-	"awsmetricscrapeconfig":       {awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}},
-	"darkplanerepositorysettings": {automerge.NewAutoMergeCmd, []string{"-X", "automerge", "settings", "update"}},
+	"dashboard":                        {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
+	"ephemeraldashboard":               {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
+	"team":                             {teams.NewTeamsCmd, []string{"-X", "teams", "update"}},
+	"notificationchannel":              {notificationchannels.NewNotificationChannelsCmd, []string{"-X", "notification-channels", "update"}},
+	"timeseriesaggregation":            {timeseriesaggregations.NewTimeSeriesAggregationsCmd, []string{"time-series-aggregations", "update"}},
+	"spamfilter":                       {spamfilters.NewSpamFiltersCmd, []string{"spam-filters", "update"}},
+	"slo":                              {slos.NewSlosCmd, []string{"slos", "update"}},
+	"generativeaievaluation":           {evals.NewEvalsCmd, []string{"-X", "evals", "update"}},
+	"signaltometrics":                  {signaltometricsrules.NewSignalToMetricsRulesCmd, []string{"signal-to-metrics-rules", "update"}},
+	"sampling":                         {samplingrules.NewSamplingRulesCmd, []string{"sampling-rules", "update"}},
+	"telemetrytransformationrule":      {telemetrytransformationrules.NewTelemetryTransformationRulesCmd, []string{"telemetry-transformation-rules", "update"}},
+	"skill":                            {agent0.NewAgent0Cmd, []string{"-X", "agent0", "skills", "update"}},
+	"view":                             {views.NewViewsCmd, []string{"views", "update"}},
+	"syntheticcheck":                   {syntheticchecks.NewSyntheticChecksCmd, []string{"synthetic-checks", "update"}},
+	"checkrule":                        {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
+	"persesdashboard":                  {dashboards.NewDashboardsCmd, []string{"dashboards", "update"}},
+	"prometheusrule":                   {checkrules.NewCheckRulesCmd, []string{"check-rules", "update"}},
+	"dataset":                          {datasets.NewDatasetsCmd, []string{"-X", "datasets", "update"}},
+	"awsmetricscrapeconfig":            {awsmetricscrapeconfigs.NewAwsMetricScrapeConfigsCmd, []string{"-X", "aws-metric-scrape-configs", "update"}},
+	"awsloggroupinstrumentationpolicy": {awsloggrouppolicies.NewAwsLogGroupPoliciesCmd, []string{"-X", "aws-log-group-policies", "update"}},
+	"darkplanerepositorysettings":      {automerge.NewAutoMergeCmd, []string{"-X", "automerge", "settings", "update"}},
 	// A variant whose writes go to another endpoint has its own command.
 	"prometheusrule/recording": {recordingrules.NewRecordingRulesCmd, []string{"recording-rules", "update"}},
 }
@@ -647,7 +700,7 @@ func TestRouter_UpdateFailsWhenTheStoredOriginDiffers(t *testing.T) {
 // integration id must be a UUID.
 func updateTestID(kind string) string {
 	switch kind {
-	case "awsmetricscrapeconfig":
+	case "awsmetricscrapeconfig", "awsloggroupinstrumentationpolicy":
 		return awsIntegrationID
 	case "darkplanerepositorysettings":
 		return automergeRepositoryID

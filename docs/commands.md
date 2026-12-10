@@ -18,7 +18,7 @@ Each category has distinct patterns for flags, output, and behavior.
 | [Send](#send-commands) | `logs send`, `spans send`, `debuginfo upload` | `logs send` and `spans send` are OTLP-based, with repeatable attribute flags; `debuginfo upload` is experimental and uploads to the Dash0 debuginfo gRPC service |
 | [Daemon](#daemon-commands) | `otlp proxy` | Long-running, signal-driven shutdown, experimental |
 | [Interactive](#interactive-commands) | `k8s pods watch`, `k8s deployments watch`, `k8s statefulsets watch`, `k8s daemonsets watch`, `k8s replicasets watch`, `k8s jobs watch`, `k8s cronjobs watch` | Full-screen terminal page, refreshes on a timer, experimental |
-| [Organizational](#organizational-commands) | `teams`, `members`, `notification-channels`, `datasets`, `auth-tokens`, `agent0 skills`, `automerge settings`, `aws-metric-scrape-configs` | Flag-based input, no dataset, experimental |
+| [Organizational](#organizational-commands) | `teams`, `members`, `notification-channels`, `datasets`, `auth-tokens`, `agent0 skills`, `automerge settings`, `aws-metric-scrape-configs`, `aws-log-group-policies` | Flag-based input, no dataset, experimental |
 | [Raw HTTP](#raw-http-command) | `api` | Passthrough to any Dash0 API endpoint, experimental |
 | [Agent tooling](#agent-tooling-commands) | `skill install`, `skill show` | No API calls; local filesystem only; not gated by `--experimental`; no `-o`/JSON output — content is always plain markdown |
 
@@ -39,10 +39,10 @@ Output formats are `table`, `json`, and `csv`.
 **Send commands** transmit data to Dash0 and require `otlp-url` (not `api-url`).
 `logs send` and `spans send` send telemetry via OTLP and use repeatable attribute flags (`--resource-attribute`, `--scope-attribute`, and a signal-specific attribute flag); `debuginfo upload` uploads debug information to the Dash0 debuginfo gRPC service instead.
 
-**Organizational commands** manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AWS metric scrape configs) scoped to the organization, not to a dataset.
+**Organizational commands** manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AutoMerge settings, AWS metric scrape configs, AWS log-group policies) scoped to the organization, not to a dataset.
 They use flag-based input (no `-f`, no `--dry-run`) and are all experimental.
-Notification channels, datasets, auth tokens, Agent0 skills, and AWS metric scrape configs are exceptions: they use file-based input (`-f`) and support `--dry-run`, but are still organization-level (no `--dataset`).
-Notification channels, datasets, Agent0 skills, and AWS metric scrape configs are also wired into `apply`; auth tokens are not, because `apply` has no safe place to deliver a new token's secret.
+Notification channels, datasets, auth tokens, Agent0 skills, AWS metric scrape configs, and AWS log-group policies are exceptions: they use file-based input (`-f`) and support `--dry-run`, but are still organization-level (no `--dataset`).
+Notification channels, datasets, Agent0 skills, AWS metric scrape configs, and AWS log-group policies are also wired into `apply`; auth tokens are not, because `apply` has no safe place to deliver a new token's secret.
 
 **Raw HTTP command** (`api`) is an escape hatch for endpoints that do not yet have a dedicated subcommand.
 It reuses the active profile's `api-url`, `auth-token`, and (by default) `dataset`, and emits a plain HTTP request.
@@ -689,7 +689,8 @@ If the ID argument is omitted, `update` takes the identifier from the file that 
 For the kinds that follow the [routing rule](#routing-rule), `update` reads `dash0.com/id` first, then `dash0.com/origin` when the id is not found, as `apply` does.
 For check rules, an id that is not found fails, because `apply` would create the check rule at that id.
 `update` never creates an asset, so it fails when neither exists.
-For datasets and AWS metric scrape configs, a file without that identifier fails, even when it carries the other one.
+AWS log-group policies are the exception: `aws-log-group-policies update` creates the policy of an integration that has none, or only a deleted one.
+For datasets, AWS metric scrape configs, and AWS log-group policies, a file without that identifier fails, even when it carries the other one.
 The output shows a unified diff of what changed.
 The `--dry-run` flag shows the diff without applying the update.
 
@@ -820,6 +821,7 @@ Aliases: `remove`
 | Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
 | AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. `apply` accepts `DarkplaneRepositorySettings` documents, and `apply --since` resets the settings of a removed document to the defaults |
 | AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
+| AWS log-group policies | `dash0 --experimental aws-log-group-policies <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has at most one policy, addressed by the integration id. `update` creates or replaces it. `delete` keeps forwarding the matched log groups unless `--remove-forwarding` is given |
 | Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
 | Teams | `dash0 --experimental teams <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` accepts `-f <file>` for a declarative `TeamDefinitionV1Alpha1` document, or a positional `<name>` for the imperative form. `spec.members` and `--member` accept either an email address or an internal member id; the server resolves emails. |
 
@@ -831,7 +833,7 @@ When the identifier is present, both `create` and `apply` perform an **upsert** 
 #### Routing rule
 
 Every kind follows one routing rule in `create` and `apply`: dashboards, ephemeral dashboards, PersesDashboards, check rules, PrometheusRules (alerting and recording rules), synthetic checks, views, spam filters, time series aggregations, notification channels, teams, SLOs, evals, signal-to-metrics rules, sampling rules, telemetry transformation rules, Agent0 skills, and datasets.
-AWS metric scrape configs have their own rule, described below.
+AWS metric scrape configs and AWS log-group policies have their own rules, described below.
 
 1. When the document has a `dash0.com/id`, the CLI reads the asset by that id, and updates it at the id when it exists.
    If the stored asset has a `dash0.com/origin` other than the one in the document, the write fails, because the CLI never changes a stored origin.
@@ -881,7 +883,7 @@ To remove a duplicate that already exists, delete it by its origin or id:
 dash0 views delete <origin-or-id> --force
 ```
 
-Datasets and AWS metric scrape configs always have an id, so their inferred origin hashes the id in place of `metadata.name`:
+Datasets, AWS metric scrape configs, and AWS log-group policies always have an id, so their inferred origin hashes the id in place of `metadata.name`:
 
 - A dataset's id is its slug.
   A dataset whose slug is not found is created by its origin.
@@ -891,6 +893,8 @@ Datasets and AWS metric scrape configs always have an id, so their inferred orig
   The CLI reads the config at that id, and an integration that is not found fails, because the CLI cannot create one.
   The first config of an integration, and the first after `aws-metric-scrape-configs delete`, is the create, so it sends the origin.
   Dash0 ignores the origin on later writes.
+- An AWS log-group policy does not follow the routing rule either: its only key is the id of its AWS integration.
+  The first policy of an integration, and the first after `aws-log-group-policies delete`, is the create, so it sends the origin; an update never sends it.
 
 If the CLI reports an invalid API response after a create or update, the server may already have applied the write.
 Check the asset in Dash0 before retrying.
@@ -923,6 +927,7 @@ The identifier field location varies by asset kind:
 | `Dash0NotificationChannel` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule) |
 | `Dash0Dataset` | `spec.slug`, or `metadata.labels["dash0.com/id"]` when `spec.slug` is absent (the dataset slug) | Organization-level. Follows the [routing rule](#routing-rule), with the slug as the id. The slug is required and cannot change after creation, so a document whose `dash0.com/origin` belongs to a dataset with another slug fails. Without `dash0.com/origin`, the inferred origin hashes the slug. `create` and `apply` create a dataset for a slug that does not exist yet, so a mistyped slug creates a new dataset; `datasets update` fails with "not found" instead. |
 | `Dash0AwsMetricScrapeConfig` | `metadata.labels["dash0.com/id"]` (the AWS integration's id) | Organization-level. Does not follow the [routing rule](#routing-rule): every AWS integration has exactly one scrape config, so the integration id is required, and an unknown integration fails. `apply` always replaces the whole config (PUT). The first config of an integration sends `dash0.com/origin`, or the origin inferred from the integration id; later writes do not |
+| `Dash0AwsLogGroupInstrumentationPolicy` | `metadata.labels["dash0.com/id"]` (the AWS integration's id) | Organization-level. Does not follow the [routing rule](#routing-rule): each AWS integration has at most one log-group policy, so the integration id is required. The read cannot tell an unknown integration from one without a policy, so a dry run or diff shows it as a create, and the write fails. `apply` creates or replaces the whole policy (PUT), and recreates a deleted one. The write is fenced by the revision the CLI read, so a policy changed since then fails instead of being overwritten. The first policy of an integration sends `dash0.com/origin`, or the origin inferred from the integration id; later writes do not. A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds |
 | `DarkplaneRepositorySettings` | `metadata.labels["dash0.com/id"]` (the repository id), then `metadata.name` (the `owner/repo` slug) | Organization-level AutoMerge settings of a repository. Does not follow the [routing rule](#routing-rule): every repository AutoMerge observes has exactly one settings document and no origin, so an unknown repository fails. `apply` always replaces the whole spec (PUT) |
 | `Dash0Skill` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level Agent0 custom skill. Follows the [routing rule](#routing-rule). The inferred origin comes from the skill name in the `SKILL.md` frontmatter, not from `metadata.name`. Use a `dash0-cli_` prefix in an explicit origin so Dash0 shows the skill as managed by the CLI. The skill name is unique per organization, so a skill that an earlier CLI version created by POST, at a server-assigned origin, makes the next apply fail with a name collision. Delete that skill, or set its origin in the document, to manage it with `apply` |
 | `Dash0Team` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the [routing rule](#routing-rule). An exported SSO/SCIM team keeps its `dash0.com/id`, so it updates at the id even though the teams endpoint cannot resolve its `saml://...` origin. `spec.members` accepts email addresses or internal member ids interchangeably |
@@ -1246,7 +1251,7 @@ Hidden files and directories (starting with `.`) are skipped, except for the dir
 All documents are validated before any are applied.
 If any document fails validation, no changes are made.
 
-Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0GenerativeAiEvaluation`, `DarkplaneRepositorySettings`.
+Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0AwsLogGroupInstrumentationPolicy`, `Dash0GenerativeAiEvaluation`, `DarkplaneRepositorySettings`.
 `Dash0AuthToken` is not supported yet and fails validation: the API returns a new token's secret only once, and `apply` has no safe place to deliver it.
 Use [`auth-tokens create`](#auth-tokens-create-experimental) instead.
 A single file may contain multiple documents separated by `---`.
@@ -1366,6 +1371,25 @@ The first config of an integration sends `dash0.com/origin`, or the origin the C
 Dash0 keeps the origin of the first writer until the config is cleared, and ignores it on later writes, so an update never sends it.
 A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
 `apply` prints `created` when the integration had no config before, and a diff otherwise.
+
+`Dash0AwsLogGroupInstrumentationPolicy` documents create or replace the log-group instrumentation policy of the AWS integration named by `metadata.labels["dash0.com/id"]`.
+They are organization-level: the integration decides the dataset, and `--dataset` is not sent.
+These checks run during the validation phase, before any document in the run is applied:
+
+- A document without `dash0.com/id`, or with one that is not a UUID, fails.
+- A missing or `null` `spec.rules` fails, because the API would read it as `[]` and match no log group.
+  Write `rules: []` for that on purpose.
+- An unknown field under `spec`, an unsupported operator, or an `onNoLongerMatching` other than `keep` or `remove` fails.
+- A label or annotation that the API ignores prints a warning.
+  The labels and annotations that `aws-log-group-policies get -o yaml` exports are not warned about.
+
+They do not follow the [routing rule](#routing-rule): the integration id is the only key.
+The read cannot tell an unknown integration from one without a policy, so the plan, a dry run, and `diff` show it as a create; the write then fails with the integration not found.
+The CLI sends the revision it read as `dash0.com/version`, so the write fails when the policy changed between that read and the write, and the printed diff is always the one written; re-run the command to read the policy again.
+A `dash0.com/version` in the file is ignored, so the file still replaces changes made in the UI since it was exported.
+The first policy of an integration, or the first after a delete, sends `dash0.com/origin`, or the origin the CLI infers from the integration id; an update never sends it.
+A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
+`apply` prints `created` when the integration had no policy or a deleted one, and a diff otherwise.
 
 `DarkplaneRepositorySettings` documents replace the AutoMerge settings of a repository, as [`automerge settings update`](#automerge-settings-update-experimental) does.
 The repository is the one in `metadata.labels["dash0.com/id"]`, or else the `owner/repo` slug in `metadata.name`.
@@ -1557,6 +1581,10 @@ A dataset that is already gone counts as deleted, and a removed dataset document
 A `Dash0AwsMetricScrapeConfig` document removed since `<ref>` clears the integration's scrape config, with the same API call as `aws-metric-scrape-configs delete`.
 Dash0 stops scraping CloudWatch metrics for that integration, and the integration itself is kept.
 
+A `Dash0AwsLogGroupInstrumentationPolicy` document removed since `<ref>` deletes the integration's policy with the `keep` disposition: the log groups it forwards keep forwarding.
+A policy that is already deleted with `keep` is deleted with `keep` again, which restarts a cleanup that failed to start; one deleted with `remove` is left alone, so the `remove` stays in effect.
+Removing forwarding needs explicit consent, which only [`aws-log-group-policies delete --remove-forwarding`](#aws-log-group-policies-delete-experimental) gives.
+
 A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.
 The repository and its earlier settings versions are kept.
 `--since` finds the document by its `dash0.com/id` label, or by its `metadata.name` slug when it has no label, and matches slugs case-insensitively. A file that only switches between the slug and the id label, or only changes the case of the slug, still names the same repository and is not reset. A slug AutoMerge no longer observes counts as already reset.
@@ -1591,7 +1619,7 @@ warning: --since does not delete View dash0-cli_3f2a9c0e5d7b41a8b6e1c2d4f5a6b7c8
 
 Run `--since` with the dataset the removed document was applied to, and delete the old asset in that dataset by hand.
 
-A dataset without a slug and an AWS metric scrape config without `dash0.com/id` have no inferred origin.
+A dataset without a slug, and an AWS metric scrape config or log-group policy without `dash0.com/id`, have no inferred origin.
 A removed document of these kinds that carried no identifier at `<ref>` fails the entire `--since` run before creating, updating, or deleting anything, since there is no reliable way to know which live asset (if any) it corresponds to.
 
 ```bash
@@ -1714,7 +1742,7 @@ A non-ancestor `--since` ref prints the same warning `apply` does, then still co
 A removed document without `dash0.com/id` or `dash0.com/origin` is listed as a deletion at its inferred origin, as `apply --since` deletes it.
 `diff` reads the inferred origin first, as `apply --since` does, so when nothing is there it prints the same warning and does not list the deletion.
 When a document elsewhere in the repository still writes that inferred origin, `diff --since` leaves it out and prints the same warning as `apply --since`.
-A removed dataset without a slug, or AWS metric scrape config without `dash0.com/id`, still fails the whole command before any plan is reported, matching `apply --since`'s posture.
+A removed dataset without a slug, or AWS metric scrape config or log-group policy without `dash0.com/id`, still fails the whole command before any plan is reported, matching `apply --since`'s posture.
 A check rule that `-f`'s current contents still declare is not listed as a deletion, because `apply --since` skips it.
 When every asset definition under `-f`'s target was deleted, whether the directory is now empty or was removed, `diff --since` lists every deletion, the same as `apply --since`.
 
@@ -2427,6 +2455,37 @@ spec:
 Each namespace takes an optional `filter`, and `spec` takes an optional `integrationFilter`; both are lists of filter criteria (`key`, `operator`, `value`).
 `metadata.name` is the integration's name: `get` exports it, and the API ignores it on write.
 The API returns namespaces and metrics sorted, and the diff ignores their order.
+
+AWS log-group policy (organization-level, no `--dataset`, requires `--experimental` for the `aws-log-group-policies` commands):
+
+```yaml
+apiVersion: dash0.com/v1alpha1
+kind: Dash0AwsLogGroupInstrumentationPolicy
+metadata:
+  labels:
+    dash0.com/id: 27755ed0-0009-422d-8c11-19c6dd72df98
+spec:
+  onNoLongerMatching: keep
+  rules:
+    - conditions:
+        - key: dash0.cloud.tags.team
+          operator: is_one_of
+          values: [checkout, payments]
+        - key: dash0.cloud.tags.env
+          operator: is
+          value: production
+    - conditions:
+        - key: dash0.cloud.tags.dash0-forward
+          operator: is_set
+```
+
+`dash0.com/id` is the id of the AWS integration and is required.
+The policy forwards every CloudWatch log group whose own tags match one of `spec.rules`: rules are ORed, and the conditions within a rule are ANDed.
+A condition's `key` is a log-group tag written as `dash0.cloud.tags.<tag name>`.
+`operator` is one of `is`, `is_one_of`, `is_set`, `starts_with`, `ends_with`, and `contains`; matching is case-sensitive.
+`is_one_of` takes `values`, `is_set` takes no operand, and the others take `value`.
+`spec.onNoLongerMatching` decides what happens to a log group that stops matching: `keep` (the default) keeps forwarding it, and `remove` removes its subscription filter.
+Log groups selected by hand keep forwarding regardless of the policy.
 
 Mixed PrometheusRule (one alerting rule and one recording rule in the same CRD):
 
@@ -4338,14 +4397,14 @@ To use a specific Dash0 profile for that context, add `--profile <profile>` befo
 
 ## Organizational commands
 
-Organizational commands manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AWS metric scrape configs) that are scoped to the organization, not to a dataset.
+Organizational commands manage entities (teams, members, notification channels, datasets, auth tokens, Agent0 skills, AutoMerge settings, AWS metric scrape configs, AWS log-group policies) that are scoped to the organization, not to a dataset.
 They share a common set of characteristics:
 - No `--dataset` flag.
 - All are experimental and require the `-X` flag.
 - Use `api-url` and `auth-token`.
 
 Most organizational commands use flag-based input.
-Notification channels, datasets, auth tokens, Agent0 skills, and AWS metric scrape configs are exceptions: they use file-based input (`-f`) and support `--dry-run`.
+Notification channels, datasets, auth tokens, Agent0 skills, AWS metric scrape configs, and AWS log-group policies are exceptions: they use file-based input (`-f`) and support `--dry-run`.
 
 ### `notification-channels list` (experimental)
 
@@ -5116,6 +5175,91 @@ AWS metric scrape config of integration "27755ed0-0009-422d-8c11-19c6dd72df98" c
 
 Aliases: `remove`
 
+### `aws-log-group-policies get` (experimental)
+
+Show the log-group instrumentation policy of an AWS integration.
+
+```bash
+dash0 -X aws-log-group-policies get <integration-id> [-o <format>]
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-o` | `table` | Output format: `table`, `json`, or `yaml` |
+
+An integration that never had a policy fails with a not-found error.
+A deleted policy is still shown, with its deletion time and disposition.
+
+```bash
+$ dash0 -X aws-log-group-policies get 27755ed0-0009-422d-8c11-19c6dd72df98
+Kind: AWS log-group policy
+Integration ID: 27755ed0-0009-422d-8c11-19c6dd72df98
+Dataset: default
+Origin: dash0-cli_4e71485746a455ba40ef4c1ebdf6ac09
+Revision: 3
+On no longer matching: keep
+Rules (any rule matches; all conditions of a rule must hold):
+  1. dash0.cloud.tags.team is_one_of [checkout, payments] AND dash0.cloud.tags.env is "production"
+  2. dash0.cloud.tags.dash0-forward is_set
+Created: 2026-11-17 09:00:00
+Updated: 2026-11-18 10:30:00
+```
+
+Use `-o yaml` to get a definition that `aws-log-group-policies update -f` and `apply -f` accept unchanged:
+
+```bash
+dash0 -X aws-log-group-policies get 27755ed0-0009-422d-8c11-19c6dd72df98 -o yaml > policy.yaml
+```
+
+### `aws-log-group-policies update` (experimental)
+
+Create or replace the log-group instrumentation policy of an AWS integration with the policy in a YAML or JSON file, and recreate a deleted one.
+There is no `create`: `update` creates the policy when the integration has none.
+If the integration id argument is omitted, it is taken from the document's `dash0.com/id` label; when both are given, they must match.
+The document is validated before any API call, as described for [`apply`](#apply).
+The file replaces the stored policy, including a change made in the UI since the export; a `dash0.com/version` in the file is ignored.
+The write expects the revision the CLI read just before it, so a policy that changes in between fails with an error that asks you to re-run the command.
+An unknown integration fails with the AWS integration not found; `--dry-run` cannot detect it and shows the policy as created.
+The output is a unified diff of the before and after states, or `created` when the integration had no policy or a deleted one.
+
+```bash
+dash0 -X aws-log-group-policies update [integration-id] -f <file> [--dry-run]
+```
+
+| Flag | Description |
+|------|-------------|
+| `-f` | Path to YAML or JSON definition file (use `-` for stdin) |
+| `--dry-run` | Show the diff without applying it |
+
+### `aws-log-group-policies delete` (experimental)
+
+Delete the log-group instrumentation policy of an AWS integration.
+The integration itself is kept.
+By default the log groups the policy forwards keep forwarding.
+With `--remove-forwarding`, Dash0 removes their subscription filters, and the confirmation prompt says so.
+In agent mode, `--remove-forwarding` requires an explicit `--force` and otherwise refuses before any API call; a delete that keeps forwarding is confirmed automatically, as other deletes are.
+Log groups selected by hand keep forwarding either way.
+Prompts for confirmation unless `--force` is passed.
+The CLI reads the policy first and deletes it at that revision, so a policy that changes in between fails with an error that asks you to re-run the command.
+A policy that is already deleted counts as deleted. With the same disposition it is deleted again, which restarts a cleanup that failed to start; with the other one it is left alone, so its disposition does not change.
+With `--force`, a policy that does not exist counts as deleted.
+
+```bash
+dash0 -X aws-log-group-policies delete <integration-id> [--remove-forwarding] [--force]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--remove-forwarding` | Also remove the subscription filters of the log groups the policy forwards |
+| `--force` | Skip the confirmation prompt |
+
+```bash
+$ dash0 -X aws-log-group-policies delete 27755ed0-0009-422d-8c11-19c6dd72df98 --force
+AWS log-group policy of integration "27755ed0-0009-422d-8c11-19c6dd72df98" deleted; its log groups keep forwarding
+```
+
+Aliases: `remove`
+
 ### `teams list` (experimental)
 
 List all teams in the organization.
@@ -5667,7 +5811,7 @@ An unknown topic fails with an error listing the valid topic names, so an agent 
 ```bash
 $ dash0 skill show bogus-topic
 Error: unknown skill topic "bogus-topic"
-Hint: valid topics are: agent0, apply, api, auth-tokens, automerge, aws-metric-scrape-configs, check-rules, config, dashboards, datasets, debuginfo, diff, evals, failed-checks, k8s, login, logs, members, metrics, notification-channels, otlp, recording-rules, sampling-rules, signal-to-metrics-rules, slos, spam-filters, spans, synthetic-checks, teams, telemetry-transformation-rules, time-series-aggregations, traces, views
+Hint: valid topics are: agent0, apply, api, auth-tokens, automerge, aws-log-group-policies, aws-metric-scrape-configs, check-rules, config, dashboards, datasets, debuginfo, diff, evals, failed-checks, k8s, login, logs, members, metrics, notification-channels, otlp, recording-rules, sampling-rules, signal-to-metrics-rules, slos, spam-filters, spans, synthetic-checks, teams, telemetry-transformation-rules, time-series-aggregations, traces, views
 ```
 
 ## Common workflows for AI agents

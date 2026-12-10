@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	dash0yaml "github.com/dash0hq/dash0-api-client-go/yaml"
@@ -85,35 +84,7 @@ func ParseAwsMetricScrapeConfig(raw []byte) (*dash0api.AwsMetricScrapeConfigDefi
 	cfg.Kind = AwsMetricScrapeConfigKind
 	cfg.Spec = spec
 
-	return &cfg, awsMetricScrapeConfigMetadataWarnings(doc.Metadata), nil
-}
-
-func awsMetricScrapeConfigMetadataWarnings(metadata map[string]json.RawMessage) []string {
-	var ignored []string
-	for field, value := range metadata {
-		if field == "name" {
-			continue
-		}
-		allowed, known := awsMetricScrapeConfigMetadataKeys[field]
-		if !known {
-			ignored = append(ignored, "metadata."+field)
-			continue
-		}
-		var entries map[string]json.RawMessage
-		if json.Unmarshal(value, &entries) != nil {
-			continue // a non-map value already failed the typed decode
-		}
-		for key := range entries {
-			if !allowed[key] {
-				ignored = append(ignored, fmt.Sprintf("metadata.%s[%q]", field, key))
-			}
-		}
-	}
-	if len(ignored) == 0 {
-		return nil
-	}
-	sort.Strings(ignored)
-	return []string{fmt.Sprintf("the Dash0 API ignores %s on an AWS metric scrape config; only spec is stored", strings.Join(ignored, ", "))}
+	return &cfg, metadataWarnings(doc.Metadata, awsMetricScrapeConfigMetadataKeys, "on an AWS metric scrape config; only spec is stored"), nil
 }
 
 // AwsMetricScrapeConfigIsSet reports whether the integration has a stored

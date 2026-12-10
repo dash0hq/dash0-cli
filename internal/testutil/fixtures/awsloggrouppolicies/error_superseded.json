@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": 400,
+    "type": "superseded_version",
+    "message": "The AWS log-group instrumentation policy changed since revision 3.",
+    "traceId": "ddb701fbe941e637739b3be3735897e9"
+  }
+}

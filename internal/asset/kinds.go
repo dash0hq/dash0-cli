@@ -41,7 +41,7 @@ type kindBehavior struct {
 
 // ValidKinds lists every normalized kind apply accepts, in the order messages
 // name them. A test checks that it matches the kinds in kinds that apply.
-var ValidKinds = []string{"dashboard", "ephemeraldashboard", "persesdashboard", "checkrule", "prometheusrule", "syntheticcheck", "slo", "view", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "signaltometrics", "sampling", "telemetrytransformationrule", "dataset", "skill", "awsmetricscrapeconfig", "generativeaievaluation", "darkplanerepositorysettings"}
+var ValidKinds = []string{"dashboard", "ephemeraldashboard", "persesdashboard", "checkrule", "prometheusrule", "syntheticcheck", "slo", "view", "spamfilter", "notificationchannel", "team", "timeseriesaggregation", "signaltometrics", "sampling", "telemetrytransformationrule", "dataset", "skill", "awsmetricscrapeconfig", "awsloggroupinstrumentationpolicy", "generativeaievaluation", "darkplanerepositorysettings"}
 
 // kinds maps every normalized kind to its behavior. Recording rules and auth
 // tokens only have a display name: apply reaches recording rules through
@@ -563,6 +563,41 @@ func init() {
 			delete: &DeleteBehavior{
 				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
 					return apiClient.DeleteAwsMetricScrapeConfig(ctx, key)
+				},
+			},
+		},
+		"awsloggroupinstrumentationpolicy": {
+			displayName:  AwsLogGroupPolicyDisplayKind,
+			documentKind: "Dash0AwsLogGroupInstrumentationPolicy",
+			applyHelp:    "Dash0AwsLogGroupInstrumentationPolicy",
+			identifier:   idLabel,
+			orgLevel:     true,
+			// The integration id is the only key: there is one policy per integration.
+			decodeHeader: header(func(policy *dash0api.AwsLogGroupInstrumentationPolicy) (string, string) {
+				return dash0api.GetAwsLogGroupInstrumentationPolicyName(policy), dash0api.GetAwsLogGroupInstrumentationPolicyID(policy)
+			}),
+			// Organization-level, like the scrape config: --dataset is not passed.
+			apply: func(ctx context.Context, apiClient dash0api.Client, doc Document, _ *string) ([]AppliedAsset, error) {
+				policy, _, err := ParseAwsLogGroupPolicy(doc.Raw)
+				if err != nil {
+					return nil, err
+				}
+				result, err := ImportAwsLogGroupPolicy(ctx, apiClient, policy, doc.ID)
+				if err != nil {
+					return nil, client.HandleAPIError(err, client.ErrorContext{AssetType: "AWS integration", AssetID: doc.ID})
+				}
+				return []AppliedAsset{{Kind: AwsLogGroupPolicyKind, ImportResult: result}}, nil
+			},
+			plan: previewAwsLogGroupPolicy,
+			// Always keeps forwarding: removing subscription filters needs explicit
+			// consent, which only `aws-log-group-policies delete --remove-forwarding` gives.
+			delete: &DeleteBehavior{
+				Delete: func(ctx context.Context, apiClient dash0api.Client, key string, _ *string) error {
+					alreadyDeleted, err := DeleteAwsLogGroupPolicy(ctx, apiClient, key, dash0api.AwsLogGroupPolicyDispositionKeep)
+					if err == nil && alreadyDeleted {
+						return ErrAlreadyDeleted
+					}
+					return err
 				},
 			},
 		},
