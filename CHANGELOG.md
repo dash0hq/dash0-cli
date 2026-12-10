@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.28.0
+
+
+### New Components
+
+
+- `aws-log-group-policies`: `dash0 -X aws-log-group-policies get|update|delete` manages the tag-based log-group instrumentation policy of an AWS integration, and `apply` accepts `Dash0AwsLogGroupInstrumentationPolicy` documents. (#416)
+  `delete` keeps forwarding the matched log groups unless `--remove-forwarding` is given, and `apply --since` always keeps them.
+  Writes and deletes expect the revision the CLI just read, so a policy changed in between fails instead of being overwritten.
+  
+
 ## 1.27.0
 
 
