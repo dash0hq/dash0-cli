@@ -44,7 +44,7 @@ A link right after "see" or "see the" already reads as a pointer, so the generat
 When a link is followed by a possessive ("'s"), the pointer goes to the end of the clause, so the possessive still attaches to the link text.
 
 Anchors follow GitHub's slugs: lowercase, characters other than word characters, hyphens, and spaces dropped, and spaces turned into hyphens.
-The generator fails when a link in `SKILL.md` or a generated topic does not resolve in its own file, so `make skill-bundle` and `make skill-validate` catch a new dangling link.
+The generator fails when a link in `docs/commands.md`, `SKILL.md`, or a generated topic does not resolve in its own file, so `make skill-bundle` and `make skill-validate` catch a mistyped anchor or a new dangling link.
 
 ## When to regenerate
 
