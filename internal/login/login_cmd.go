@@ -52,7 +52,12 @@ Set DASH0_AUTH_TOKEN to a static auth token instead.`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var configDir string
+			if f := cmd.Flag("config-dir"); f != nil && f.Changed {
+				configDir = f.Value.String()
+			}
 			return runLogin(cmd.Context(), loginOptions{
+				ConfigDir:       configDir,
 				APIURL:          apiURL,
 				ProfileName:     profileName,
 				Port:            port,

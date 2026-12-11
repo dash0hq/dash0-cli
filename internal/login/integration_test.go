@@ -48,6 +48,8 @@ type fakeOAuthServer struct {
 	// Failure-injection knobs for error-path tests. Set before the test
 	// drives the browser flow.
 	authorizeErrorCode atomic.Value // string -- redirect with error=<code> instead of code/state
+	// omitErrorDescription leaves error_description out of that redirect.
+	omitErrorDescription atomic.Bool
 	authorizeStateOver atomic.Value // string -- redirect with a substituted state value
 	tokenErrorCode     atomic.Value // string -- 400 with this OAuth error code
 	tokenOmitRefresh   atomic.Bool  // 200 OK with access_token but no refresh_token
@@ -148,7 +150,9 @@ func (f *fakeOAuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request
 		// Simulate the AS rejecting the request (user denied, scope error,
 		// etc.). Per RFC 6749 §4.1.2.1 the AS still echoes the state.
 		rq.Set("error", errCode)
-		rq.Set("error_description", "fake server injected error")
+		if !f.omitErrorDescription.Load() {
+			rq.Set("error_description", "fake server injected error")
+		}
 		rq.Set("state", state)
 	} else {
 		code := "auth-code-test-1"
@@ -630,6 +634,8 @@ func TestRunLogin_FromAgentShellEscape_OnStaticProfile_RequiresForce(t *testing.
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `profile "static-prof" uses a static auth token`)
 	assert.Contains(t, err.Error(), "`dash0 login --profile static-prof --force`")
+	assert.Contains(t, err.Error(), "this discards its static auth token")
+	assert.Contains(t, err.Error(), "Ask the user before you do")
 
 	all, _ := store.GetProfiles()
 	require.Equal(t, "auth_static_xxxxxxxxxxxx", all[0].Configuration.AuthToken)
@@ -1028,14 +1034,33 @@ func TestRunLogin_AuthorizationServerError_Surfaces(t *testing.T) {
 // TestRunLogin_Declined_KeepsSessionAndSaysSo covers a user who declines a
 // re-login on the consent page: the existing session survives, and the error
 // says the login was declined rather than surfacing a raw OAuth error code.
+// When the authorization server explains the denial, the error keeps that
+// explanation, because access_denied is also how the server refuses a login.
 func TestRunLogin_Declined_KeepsSessionAndSaysSo(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		agentMode bool
-		wantHint  string
+		name            string
+		agentMode       bool
+		withDescription bool
+		wantMessage     string
+		wantHint        string
 	}{
-		{name: "human", wantHint: "Run `dash0 login` again"},
-		{name: "agent", agentMode: true, wantHint: "Do not run `dash0 login` again unless the user asks"},
+		{
+			name:        "human",
+			wantMessage: "the login was declined in the browser; nothing was changed",
+			wantHint:    "Run `dash0 login --profile logged-in` again",
+		},
+		{
+			name:        "agent",
+			agentMode:   true,
+			wantMessage: "the login was declined in the browser; nothing was changed",
+			wantHint:    "Do not run `dash0 login` again unless the user asks",
+		},
+		{
+			name:            "human, refused by the server",
+			withDescription: true,
+			wantMessage:     "the login was not authorized: fake server injected error; nothing was changed",
+			wantHint:        "Run `dash0 login --profile logged-in` again",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.agentMode {
@@ -1048,6 +1073,7 @@ func TestRunLogin_Declined_KeepsSessionAndSaysSo(t *testing.T) {
 			server := newFakeOAuthServer(t)
 			defer server.Close()
 			server.authorizeErrorCode.Store("access_denied")
+			server.omitErrorDescription.Store(!tc.withDescription)
 
 			store, _ := profiles.NewStore()
 			require.NoError(t, store.AddProfile(profiles.Profile{
@@ -1067,7 +1093,7 @@ func TestRunLogin_Declined_KeepsSessionAndSaysSo(t *testing.T) {
 
 			err := runLogin(context.Background(), loginOptions{ProfileName: "logged-in", Timeout: 5 * time.Second})
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "the login was declined in the browser; nothing was changed")
+			assert.Contains(t, err.Error(), tc.wantMessage)
 			assert.Contains(t, err.Error(), tc.wantHint)
 
 			require.Empty(t, server.Revoked(), "a declined login must not revoke the existing refresh token")

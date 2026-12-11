@@ -36,7 +36,8 @@ Run your first command:
 dash0 dashboards list
 ```
 
-In environments without a browser — CI runners, AI agent sessions — set `DASH0_AUTH_TOKEN` to a static [auth token](https://app.dash0.com/goto/settings/auth-tokens) instead of logging in.
+When an AI coding agent works in your session and needs you to log in, it asks you to run `dash0 login`; in Claude Code, type `! dash0 login` in the prompt.
+Where nobody can complete a browser login, for example in a CI runner, set `DASH0_AUTH_TOKEN` to a static [auth token](https://app.dash0.com/goto/settings/auth-tokens) instead.
 See the [quickstart walkthrough](docs/quickstart.md) for a five-minute tour from login to sending your first deployment event, and [Profiles](#profiles) for managing multiple environments.
 
 ## Installation
@@ -273,7 +274,7 @@ dash0 login
 `dash0 login` opens the system browser, completes the OAuth flow, and saves the access and refresh tokens into the profile.
 Access tokens are refreshed automatically as long as the refresh token is valid; `dash0 logout` revokes and clears them.
 
-Static-token profile (suited to CI/CD and agent workflows):
+Static-token profile (suited to CI/CD):
 
 ```bash
 dash0 config profiles create dev \

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ type loginOptions struct {
 	Timeout     time.Duration
 	// Force confirms creating or converting the profile without a prompt.
 	Force bool
+	// ConfigDir is the --config-dir the user passed, if any. It is only
+	// repeated in the hints that ask the user to re-run `dash0 login`.
+	ConfigDir string
 	// TimeoutExplicit reports whether the user passed --timeout on the
 	// command line. If they did, runLogin treats it as a hard deadline for
 	// the full flow (callback + token exchange). If not, the default
@@ -170,6 +174,10 @@ func runLogin(ctx context.Context, opts loginOptions) error {
 
 	authz, listener, err := obtainAuthorizationCode(ctx, budget, opts.Port, target, oauthClient)
 	if err != nil {
+		var denied *accessDeniedError
+		if errors.As(err, &denied) {
+			return errors.New(deniedErrorMessage(opts, denied.Description))
+		}
 		return err
 	}
 	defer listener.Close()
@@ -253,11 +261,17 @@ func promptForDestructiveTransition(ctx context.Context, target *loginTarget, op
 	// must not auto-confirm here: converting a static profile discards its
 	// token.
 	if !canPrompt() {
-		return fmt.Errorf(
-			"%s, and dash0 login cannot ask for confirmation here\nHint: Re-run with `%s --force` to confirm.",
-			situation,
-			rerunCommand(opts),
-		)
+		hint := fmt.Sprintf("Re-run with `%s` to confirm.", rerunCommand(opts, "--force"))
+		if target.State == profileStateStatic {
+			hint = fmt.Sprintf(
+				"Re-run with `%s` to convert it to an OAuth profile; this discards its static auth token.",
+				rerunCommand(opts, "--force"),
+			)
+			if agentmode.Enabled {
+				hint += " Ask the user before you do."
+			}
+		}
+		return fmt.Errorf("%s, and dash0 login cannot ask for confirmation here\nHint: %s", situation, hint)
 	}
 
 	prompt := fmt.Sprintf("%s. %s [y/N]: ", capitalizeFirst(situation), question)
@@ -423,7 +437,10 @@ func validateCallbackResult(result callbackResult, stateParam string) error {
 			errCode = "(authorization-server error code contained only control characters)"
 		}
 		if errCode == "access_denied" {
-			return errors.New(declinedErrorMessage())
+			// access_denied covers both the user declining on the consent
+			// page and the authorization server refusing the request, so
+			// keep the description: it is the only place that tells which.
+			return &accessDeniedError{Description: errDesc}
 		}
 		if errDesc != "" {
 			return fmt.Errorf("authorization server returned an error: %s: %s", errCode, errDesc)
@@ -809,18 +826,32 @@ func persistProfile(name, apiURL, accessToken, refreshToken, clientID string, ex
 	})
 }
 
-// nonInteractiveErrorMessage is the error shown when login is invoked in
-// agent mode or without a TTY.
-// declinedErrorMessage is the error for a login the user declined on the
-// consent page. The profile is only written after a successful token
-// exchange, so nothing changed. An agent is told not to retry, because the
-// user just said no.
-func declinedErrorMessage() string {
+// accessDeniedError reports an `access_denied` callback from the
+// authorization server, with its sanitized error_description, if any.
+// runLogin turns it into deniedErrorMessage, which needs the login options.
+type accessDeniedError struct {
+	Description string
+}
+
+func (e *accessDeniedError) Error() string {
+	return deniedErrorMessage(loginOptions{}, e.Description)
+}
+
+// deniedErrorMessage is the error for a login that ended with
+// `access_denied`: the user declined on the consent page, or the
+// authorization server refused the request, in which case its description
+// says why. The profile is only written after a successful token exchange,
+// so nothing changed. An agent is told not to retry, because the user just
+// said no, or retrying cannot help.
+func deniedErrorMessage(opts loginOptions, description string) string {
 	msg := "the login was declined in the browser; nothing was changed\n"
-	if agentmode.Enabled {
-		return msg + "Hint: The user declined the login. Do not run `dash0 login` again unless the user asks for it."
+	if description != "" {
+		msg = fmt.Sprintf("the login was not authorized: %s; nothing was changed\n", description)
 	}
-	return msg + "Hint: Run `dash0 login` again to log in."
+	if agentmode.Enabled {
+		return msg + "Hint: The login was declined or refused in the browser. Do not run `dash0 login` again unless the user asks for it."
+	}
+	return msg + fmt.Sprintf("Hint: Run `%s` again to log in.", rerunCommand(opts))
 }
 
 func ciErrorMessage() string {
@@ -829,16 +860,40 @@ func ciErrorMessage() string {
 }
 
 // rerunCommand rebuilds the `dash0 login` invocation from the options the
-// user passed, for hints that ask them to re-run it with another flag.
-func rerunCommand(opts loginOptions) string {
-	cmd := "dash0 login"
+// user passed, followed by extra, for hints that ask them to re-run it.
+// Values are shell-quoted, so the hint can be copied as is.
+func rerunCommand(opts loginOptions, extra ...string) string {
+	parts := []string{"dash0"}
+	if opts.ConfigDir != "" {
+		parts = append(parts, "--config-dir", shellQuote(opts.ConfigDir))
+	}
+	parts = append(parts, "login")
 	if opts.ProfileName != "" {
-		cmd += " --profile " + opts.ProfileName
+		parts = append(parts, "--profile", shellQuote(opts.ProfileName))
 	}
 	if opts.APIURL != "" {
-		cmd += " --api-url " + opts.APIURL
+		parts = append(parts, "--api-url", shellQuote(opts.APIURL))
 	}
-	return cmd
+	if opts.Port != 0 {
+		parts = append(parts, "--port", strconv.Itoa(opts.Port))
+	}
+	if opts.TimeoutExplicit {
+		parts = append(parts, "--timeout", opts.Timeout.String())
+	}
+	parts = append(parts, extra...)
+	return strings.Join(parts, " ")
+}
+
+// shellQuote returns s unchanged when a POSIX shell reads it as one word
+// with no expansion, and single-quoted otherwise.
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("-_./:@%+=,", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // capitalizeFirst upper-cases the first byte of an ASCII sentence.
