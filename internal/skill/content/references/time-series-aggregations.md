@@ -12,11 +12,11 @@ The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats,
 
 ### Identifier
 
-`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` deletes by it.
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
 
 | Kind | Identifier field | Notes |
 |------|------------------|-------|
-| `Dash0TimeSeriesAggregation` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`). The body never carries the origin, because the API reads it from the URL path. Origins are unique per **organization** while each aggregation belongs to exactly one dataset, so you cannot apply one document with an explicit origin to two datasets. See `apply` (see `dash0 skill show apply`) |
+| `Dash0TimeSeriesAggregation` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`). The body never carries the origin, because the API reads it from the URL path. Origins are unique per **organization** while each aggregation belongs to exactly one dataset, so you cannot apply one document with an explicit origin to two datasets. See `apply` in `dash0 skill show apply` |
 
 Time series aggregation (dataset-scoped, requires the organization admin role):
 
