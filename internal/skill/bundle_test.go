@@ -111,3 +111,20 @@ func TestHostSupported(t *testing.T) {
 	assert.False(t, HostSupported("aider"))
 	assert.False(t, HostSupported(""))
 }
+
+// TestSkillMD_DescriptionFitsTheSpecLimit guards the frontmatter
+// description against the Agent Skills specification's 1024-character
+// limit: hosts may reject or truncate a longer one.
+func TestSkillMD_DescriptionFitsTheSpecLimit(t *testing.T) {
+	data, err := bundleFS.ReadFile(skillMDPath)
+	require.NoError(t, err)
+	var description string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "description: ") {
+			description = strings.TrimPrefix(line, "description: ")
+			break
+		}
+	}
+	require.NotEmpty(t, description, "SKILL.md frontmatter has no description")
+	assert.LessOrEqual(t, len([]rune(description)), 1024)
+}
