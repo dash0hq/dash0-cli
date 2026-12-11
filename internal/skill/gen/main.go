@@ -358,8 +358,11 @@ func main() {
 
 	// Every in-page link must resolve in the file it is in: an agent reads
 	// one topic at a time, so a link to a heading in docs/commands.md that
-	// the topic does not carry leads nowhere.
+	// the topic does not carry leads nowhere. docs/commands.md is checked
+	// too, because rewriteAnchors turns a link to a heading that no file
+	// carries, a typo included, into plain text.
 	var broken []string
+	broken = append(broken, unresolvedAnchors(sourceDoc, strings.Join(lines, "\n"))...)
 	broken = append(broken, unresolvedAnchors(skillMDSource, string(skillMD))...)
 	for _, spec := range topics {
 		broken = append(broken, unresolvedAnchors("references/"+spec.name+".md", contents[spec.name])...)
@@ -414,8 +417,9 @@ func buildTopic(spec topicSpec, lines []string, headings []heading, tables asset
 		}
 		b.WriteString("### Quick reference\n\n")
 		b.WriteString(rows)
-		fmt.Fprintf(&b, "\n\nThe %s subcommands, output formats, and `--dry-run` "+
-			"work as described in \"How asset commands work\" in `dash0 skill show`.\n\n", codeList(subcommands))
+		fmt.Fprintf(&b, "\n\nThe %s subcommands and `--dry-run` "+
+			"work as described in \"How asset commands work\" in `dash0 skill show`. "+
+			"The output formats differ between commands, so check `--help` for the ones a subcommand accepts.\n\n", codeList(subcommands))
 	}
 
 	if len(spec.identifierRows) > 0 {
