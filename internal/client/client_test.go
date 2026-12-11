@@ -588,8 +588,8 @@ func TestIsAlreadyDeleted_UsesAssetNameWhenAvailable(t *testing.T) {
 }
 
 // TestCheckOAuthOnOtlp_AgentModeMessage asserts the agent-mode branch
-// drops the `dash0 login` reference (login is off-limits there) and
-// keeps DASH0_AUTH_TOKEN + the profile conversion as escape hatches.
+// drops the `dash0 login` reference (a login does not help OTLP ingestion),
+// names DASH0_AUTH_TOKEN, and never puts a token on the command line.
 func TestCheckOAuthOnOtlp_AgentModeMessage(t *testing.T) {
 	os.Unsetenv("DASH0_AUTH_TOKEN")
 
@@ -616,8 +616,11 @@ func TestCheckOAuthOnOtlp_AgentModeMessage(t *testing.T) {
 	if !strings.Contains(err.Error(), "DASH0_AUTH_TOKEN") {
 		t.Errorf("agent-mode error must surface DASH0_AUTH_TOKEN: %q", err.Error())
 	}
-	if !strings.Contains(err.Error(), "--oauth=false") {
-		t.Errorf("agent-mode error must surface the profile conversion path: %q", err.Error())
+	if strings.Contains(err.Error(), "--auth-token") {
+		t.Errorf("agent-mode error must not suggest a token on the command line: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "do not ask for the token in the conversation") {
+		t.Errorf("agent-mode error must keep the token out of the conversation: %q", err.Error())
 	}
 }
 
@@ -665,25 +668,91 @@ func TestTranslateConfigError_RevokedRefreshToken(t *testing.T) {
 }
 
 // TestTranslateConfigError_RevokedRefreshToken_AgentMode asserts the
-// agent-mode branch of the same translation does not tell the caller to
-// run `dash0 login` (it may still explain that login is unavailable) and
-// instead surfaces the DASH0_AUTH_TOKEN / --oauth=false escape hatches.
+// agent-mode branch tells the agent to hand `dash0 login` to the user, names
+// the static-token route second, and never suggests a token on the command line.
 func TestTranslateConfigError_RevokedRefreshToken_AgentMode(t *testing.T) {
-	prev := agentmode.Enabled
-	agentmode.Enabled = true
-	defer func() { agentmode.Enabled = prev }()
+	withAgentMode(t, "claude-code")
 
 	err := translateConfigError(context.Background(), revokedRefreshTokenError(t))
-	if err == nil {
-		t.Fatalf("expected a translated error, got nil")
-	}
-	if strings.Contains(err.Error(), "Run `dash0 login") {
-		t.Errorf("agent-mode error must not instruct the caller to run `dash0 login`: %q", err.Error())
-	}
-	if !strings.Contains(err.Error(), "DASH0_AUTH_TOKEN") {
-		t.Errorf("agent-mode error must surface DASH0_AUTH_TOKEN: %q", err.Error())
-	}
-	if !strings.Contains(err.Error(), "--oauth=false") {
-		t.Errorf("agent-mode error must surface the profile conversion path: %q", err.Error())
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "your Dash0 session has expired or was revoked")
+	assertAgentLoginHint(t, err.Error(), "! dash0 login`")
+}
+
+func TestCheckOAuthEmpty_AgentMode_HandsLoginToTheUser(t *testing.T) {
+	os.Unsetenv("DASH0_AUTH_TOKEN")
+	withAgentMode(t, "claude-code")
+
+	cfg := testutil.ResolvedConfiguration(t, "test", profiles.Configuration{
+		ApiUrl: "https://api.eu-west-1.aws.dash0.com",
+		OAuth:  &profiles.OAuthState{},
+	})
+
+	err := checkOAuthEmpty(context.Background(), cfg, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the active profile is OAuth-typed but not authenticated")
+	assertAgentLoginHint(t, err.Error(), "! dash0 login`")
+}
+
+func TestCheckOAuthEmpty_AgentModeOutsideClaudeCode_NamesTheTerminal(t *testing.T) {
+	os.Unsetenv("DASH0_AUTH_TOKEN")
+	withAgentMode(t, "cursor")
+
+	cfg := testutil.ResolvedConfiguration(t, "test", profiles.Configuration{
+		ApiUrl: "https://api.eu-west-1.aws.dash0.com",
+		OAuth:  &profiles.OAuthState{},
+	})
+
+	err := checkOAuthEmpty(context.Background(), cfg, "")
+	require.Error(t, err)
+	assertAgentLoginHint(t, err.Error(), "run `dash0 login` in their terminal")
+	assert.NotContains(t, err.Error(), "Claude Code")
+}
+
+func withAgentMode(t *testing.T, detected string) {
+	t.Helper()
+	prevEnabled, prevDetected := agentmode.Enabled, agentmode.Detected
+	agentmode.Enabled, agentmode.Detected = true, detected
+	t.Cleanup(func() { agentmode.Enabled, agentmode.Detected = prevEnabled, prevDetected })
+}
+
+func assertAgentLoginHint(t *testing.T, msg, loginInstruction string) {
+	t.Helper()
+	assert.Contains(t, msg, loginInstruction)
+	assert.Contains(t, msg, "DASH0_AUTH_TOKEN")
+	assert.NotContains(t, msg, "--auth-token auth_", "the hint must not put a token on the command line")
+	assert.NotContains(t, msg, "cannot run in agent mode")
+}
+
+// TestResolveOtlpCredentials_OAuthEmptyProfile_GetsTheOtlpHint checks that an
+// OTLP command on an OAuth profile that is not logged in names the static
+// token, which OTLP ingestion needs, and not `dash0 login`, which cannot help.
+func TestResolveOtlpCredentials_OAuthEmptyProfile_GetsTheOtlpHint(t *testing.T) {
+	os.Unsetenv("DASH0_AUTH_TOKEN")
+	ctx := profiles.WithConfiguration(context.Background(), testutil.ResolvedConfiguration(t, "test", profiles.Configuration{
+		ApiUrl:  "https://api.eu-west-1.aws.dash0.com",
+		OtlpUrl: "https://ingress.eu-west-1.aws.dash0.com",
+		OAuth:   &profiles.OAuthState{},
+	}))
+
+	_, _, err := ResolveOtlpCredentials(ctx, "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "OTLP ingestion does not accept OAuth access tokens")
+	assert.NotContains(t, err.Error(), "dash0 login")
+}
+
+// TestNewRawHTTPConfig_OAuthEmptyProfile_SaysNotLoggedIn checks that `dash0 api`
+// on an OAuth profile that is not logged in says so, instead of reporting an
+// expired session.
+func TestNewRawHTTPConfig_OAuthEmptyProfile_SaysNotLoggedIn(t *testing.T) {
+	os.Unsetenv("DASH0_AUTH_TOKEN")
+	ctx := profiles.WithConfiguration(context.Background(), testutil.ResolvedConfiguration(t, "test", profiles.Configuration{
+		ApiUrl: "https://api.eu-west-1.aws.dash0.com",
+		OAuth:  &profiles.OAuthState{},
+	}))
+
+	_, err := NewRawHTTPConfig(ctx, "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the active profile is OAuth-typed but not authenticated")
+	assert.NotContains(t, err.Error(), "expired")
 }

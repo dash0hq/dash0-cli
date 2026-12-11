@@ -218,7 +218,7 @@ The hint elides `--profile <name>` when the displayed profile is already the act
 
 `-o json` (the default in agent mode) emits the same fields plus an `oauth` object on OAuth profiles.
 For OAuth-active profiles the object contains `clientId`, `expiresAt` (RFC 3339), and `"authenticated": true`.
-For OAuth-empty profiles the object contains `"authenticated": false` plus a `hint` field naming the agent-mode recovery path (`DASH0_AUTH_TOKEN` or `dash0 config profiles update <name> --oauth=false --auth-token auth_<...> --force`).
+For OAuth-empty profiles the object contains `"authenticated": false` plus a `hint` field that tells an agent to ask the user to run `dash0 login`, with `DASH0_AUTH_TOKEN` as the alternative.
 The `oauth` object is omitted entirely when `DASH0_AUTH_TOKEN` is set, because the static token shadows the OAuth state.
 
 ```bash
@@ -229,7 +229,7 @@ $ dash0 config show -o json
   ...
   "oauth": {
     "authenticated": false,
-    "hint": "set DASH0_AUTH_TOKEN to a static `auth_*` token, or convert the profile with `dash0 config profiles update dev --oauth=false --auth-token auth_<...> --force`"
+    "hint": "Ask the user to run `dash0 login` in their terminal, which opens their browser to log in. To use a static `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; do not ask for the token in the conversation or pass it on the command line."
   }
 }
 ```

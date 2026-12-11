@@ -380,3 +380,44 @@ func TestExitCodeForError(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadConfig_KeepsActiveOAuthProfileWithoutToken checks that an active
+// OAuth profile that is not logged in reaches the client, which then reports
+// it as not logged in, instead of being dropped for missing an auth token.
+func TestLoadConfig_KeepsActiveOAuthProfileWithoutToken(t *testing.T) {
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+	t.Setenv("DASH0_AUTH_TOKEN", "")
+	t.Setenv("DASH0_API_URL", "")
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "oauth-empty",
+		Configuration: profiles.Configuration{
+			ApiUrl: "https://api.eu-west-1.aws.dash0.com",
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+
+	cfg := loadConfig(t.Context())
+	require.NotNil(t, cfg)
+	require.NotNil(t, cfg.OAuth())
+	assert.Equal(t, "https://api.eu-west-1.aws.dash0.com", cfg.ApiUrl())
+}
+
+// TestLoadConfig_DropsStaticProfileWithoutToken keeps the old behavior for a
+// profile that is not an OAuth profile: it still fails resolution.
+func TestLoadConfig_DropsStaticProfileWithoutToken(t *testing.T) {
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+	t.Setenv("DASH0_AUTH_TOKEN", "")
+	t.Setenv("DASH0_API_URL", "")
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name:          "no-token",
+		Configuration: profiles.Configuration{ApiUrl: "https://api.eu-west-1.aws.dash0.com"},
+	}))
+
+	assert.Nil(t, loadConfig(t.Context()))
+}
