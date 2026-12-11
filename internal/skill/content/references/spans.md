@@ -15,7 +15,7 @@ _For the exact, always-current flag list, run `dash0 --agent-mode spans query --
 
 Both `--from` and `--to` accept relative expressions like `now-1h` or absolute ISO 8601 timestamps.
 
-A link that reopens the same query in the Dash0 traces explorer is emitted alongside the results — see [explorer deep links](https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#explorer-deep-links).
+A link that reopens the same query in the Dash0 traces explorer is emitted alongside the results — see "Explorer deep links" in `dash0 skill show`.
 
 Query recent spans (last 15 minutes, up to 50 spans):
 
@@ -67,7 +67,7 @@ Output as OTLP JSON:
 dash0 spans query -o json --limit 10
 ```
 
-The `--filter` flag uses the same [filter syntax](https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#filter-syntax) as `logs query`.
+The `--filter` flag uses the same filter syntax (see "Filter syntax" in `dash0 skill show`) as `logs query`.
 Common span attribute keys: `service.name`, `otel.span.status.code`, `otel.trace.id`, `otel.span.name`.
 
 ### `spans send`

@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -33,9 +35,21 @@ type topicSpec struct {
 	// full, in document order, concatenated with a blank line between them.
 	sections []string
 
-	// includeQuickRef, when true, prepends the "Asset type quick reference"
-	// table from the Asset CRUD commands section.
-	includeQuickRef bool
+	// quickRefRows, when non-empty, prepends this topic's own row(s) of
+	// the "Asset type quick reference" table, keyed by the "Asset type"
+	// cell (e.g. "Views"), instead of the whole table.
+	quickRefRows []string
+
+	// identifierRows, when non-empty, adds this topic's own row(s) of the
+	// identifier table in "Asset identifiers and idempotent upsert", keyed
+	// by the "Kind" cell with backticks stripped (e.g. "View",
+	// "PrometheusRule (alerting rules)").
+	identifierRows []string
+
+	// subcommands lists the subcommands the kind has, for the sentences
+	// that point at "How asset commands work". Empty means the standard
+	// five: list, get, create, update, and delete.
+	subcommands []string
 
 	// assetYAMLLabels, when non-empty, extracts the labeled YAML example(s)
 	// from the "Asset YAML formats" section whose label line contains the
@@ -59,20 +73,27 @@ var topics = []topicSpec{
 		},
 	},
 	{
-		name:     "automerge",
-		sections: []string{"automerge settings get", "automerge settings update"},
+		name:           "automerge",
+		quickRefRows:   []string{"AutoMerge settings"},
+		identifierRows: []string{"DarkplaneRepositorySettings"},
+		subcommands:    []string{"get", "update"},
+		sections:       []string{"automerge settings get", "automerge settings update"},
 	},
 	{
-		name:            "aws-log-group-policies",
-		includeQuickRef: true,
+		name:           "aws-log-group-policies",
+		quickRefRows:   []string{"AWS log-group policies"},
+		identifierRows: []string{"Dash0AwsLogGroupInstrumentationPolicy"},
+		subcommands:    []string{"get", "update", "delete"},
 		sections: []string{
 			"aws-log-group-policies get", "aws-log-group-policies update", "aws-log-group-policies delete",
 		},
 		assetYAMLLabels: []string{"AWS log-group policy ("},
 	},
 	{
-		name:            "aws-metric-scrape-configs",
-		includeQuickRef: true,
+		name:           "aws-metric-scrape-configs",
+		quickRefRows:   []string{"AWS metric scrape configs"},
+		identifierRows: []string{"Dash0AwsMetricScrapeConfig"},
+		subcommands:    []string{"get", "update", "delete"},
 		sections: []string{
 			"aws-metric-scrape-configs get", "aws-metric-scrape-configs update", "aws-metric-scrape-configs delete",
 		},
@@ -80,8 +101,9 @@ var topics = []topicSpec{
 	},
 	{
 		name:            "check-rules",
-		includeQuickRef: true,
-		sections:        []string{"prometheusrule annotation merge"},
+		quickRefRows:    []string{"Check rules"},
+		identifierRows:  []string{"CheckRule", "PrometheusRule (alerting rules)"},
+		sections:        []string{"multi-alert prometheusrule crds", "prometheusrule annotation merge"},
 		assetYAMLLabels: []string{"Check rule:"},
 		extraNote: "`check-rules create` also accepts PrometheusRule CRD files. Each alerting rule in the CRD " +
 			"is created as a separate check rule (recording rules are skipped), named `<group name> - <alert name>`, " +
@@ -104,7 +126,8 @@ var topics = []topicSpec{
 	},
 	{
 		name:            "dashboards",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Dashboards"},
+		identifierRows:  []string{"Dashboard", "EphemeralDashboard", "PersesDashboard"},
 		sections:        []string{"ephemeral dashboards"},
 		assetYAMLLabels: []string{"Dashboard:", "PersesDashboard", "EphemeralDashboard"},
 		extraNote: "`dashboards create` also accepts PersesDashboard CRD files (`perses.dev/v1alpha1` and " +
@@ -112,16 +135,18 @@ var topics = []topicSpec{
 			deletedAssetNote("dashboards", "dashboard", "dashboards", "ID"),
 	},
 	{
-		name:            "agent0",
-		includeQuickRef: true,
+		name:           "agent0",
+		quickRefRows:   []string{"Agent0 skills"},
+		identifierRows: []string{"Dash0Skill"},
 		sections: []string{
 			"agent0 skills list", "agent0 skills get", "agent0 skills create", "agent0 skills update", "agent0 skills delete",
 		},
 		assetYAMLLabels: []string{"Agent0 skill ("},
 	},
 	{
-		name:            "datasets",
-		includeQuickRef: true,
+		name:           "datasets",
+		quickRefRows:   []string{"Datasets"},
+		identifierRows: []string{"Dash0Dataset"},
 		sections: []string{
 			"datasets list", "datasets get", "datasets create", "datasets update", "datasets delete",
 		},
@@ -135,7 +160,10 @@ var topics = []topicSpec{
 	{name: "members", sections: []string{"members list", "members invite", "members remove"}},
 	{name: "metrics", sections: []string{"metrics instant"}},
 	{
-		name: "notification-channels",
+		name:            "notification-channels",
+		quickRefRows:    []string{"Notification channels"},
+		identifierRows:  []string{"Dash0NotificationChannel"},
+		assetYAMLLabels: []string{"Notification channel ("},
 		sections: []string{
 			"notification-channels list",
 			"notification-channels get",
@@ -148,7 +176,8 @@ var topics = []topicSpec{
 	{name: "k8s", sections: []string{"k8s pods watch"}},
 	{
 		name:            "recording-rules",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Recording rules"},
+		identifierRows:  []string{"PrometheusRule (recording rules)"},
 		assetYAMLLabels: []string{"Recording rule", "Mixed PrometheusRule"},
 		extraNote: "Recording rules use the PrometheusRule CRD format. A CRD that mixes alerting and recording " +
 			"rules is dispatched to both the check-rule and recording-rule endpoints in a single `apply` — see the " +
@@ -157,21 +186,24 @@ var topics = []topicSpec{
 	},
 	{
 		name:            "evals",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Evals"},
+		identifierRows:  []string{"Dash0GenerativeAiEvaluation"},
 		sections:        []string{"eval documents"},
 		assetYAMLLabels: []string{"Eval (generative AI evaluation"},
 		extraNote:       routedKeyNote("eval") + "\n\n" + deletedAssetNote("evals", "eval", "evals", "origin"),
 	},
 	{
 		name:            "sampling-rules",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Sampling rules"},
+		identifierRows:  []string{"Dash0Sampling"},
 		sections:        []string{"sampling rules"},
 		assetYAMLLabels: []string{"Sampling rule ("},
 		extraNote:       routedKeyNote("rule"),
 	},
 	{
 		name:            "signal-to-metrics-rules",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Signal-to-metrics rules"},
+		identifierRows:  []string{"Dash0SignalToMetrics"},
 		sections:        []string{"signal-to-metrics rules"},
 		assetYAMLLabels: []string{"Signal-to-metrics rule ("},
 		extraNote: "The command is also available under the shorter alias `s2m`, so `dash0 s2m list` and " +
@@ -188,7 +220,8 @@ var topics = []topicSpec{
 	},
 	{
 		name:            "slos",
-		includeQuickRef: true,
+		quickRefRows:    []string{"SLOs"},
+		identifierRows:  []string{"SLO"},
 		sections:        []string{"slo documents and openslo v1 compatibility"},
 		assetYAMLLabels: []string{"SLO (Dash0's OpenSLO", "SLO with a threshold SLI"},
 		extraNote: routedKeyNote("SLO") + "\n\n" +
@@ -196,7 +229,8 @@ var topics = []topicSpec{
 	},
 	{
 		name:            "spam-filters",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Spam filters"},
+		identifierRows:  []string{"Dash0SpamFilter (v1alpha1 and v1alpha2)"},
 		sections:        []string{"spam filters"},
 		assetYAMLLabels: []string{"Spam filter (v1alpha1", "Spam filter (v1alpha2"},
 		extraNote: "The `apiVersion` field on the document selects the schema (`v1alpha1` or `v1alpha2`); a " +
@@ -205,12 +239,16 @@ var topics = []topicSpec{
 	{name: "spans", sections: []string{"spans query", "spans send"}},
 	{
 		name:            "synthetic-checks",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Synthetic checks"},
+		identifierRows:  []string{"SyntheticCheck"},
 		assetYAMLLabels: []string{"Synthetic check:"},
 		extraNote:       deletedAssetNote("synthetic-checks", "synthetic check", "synthetic checks", "ID"),
 	},
 	{
-		name: "teams",
+		name:            "teams",
+		quickRefRows:    []string{"Teams"},
+		identifierRows:  []string{"Dash0Team"},
+		assetYAMLLabels: []string{"Team ("},
 		sections: []string{
 			"teams list", "teams get", "teams create", "teams update", "teams delete",
 			"teams list-members", "teams add-members", "teams remove-members",
@@ -218,14 +256,16 @@ var topics = []topicSpec{
 	},
 	{
 		name:            "telemetry-transformation-rules",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Telemetry transformation rules"},
+		identifierRows:  []string{"Dash0TelemetryTransformationRule"},
 		sections:        []string{"telemetry-transformation-rules"},
 		assetYAMLLabels: []string{"Telemetry transformation rule ("},
 		extraNote:       "For multi-document apply, origin-first reconciliation, `--dry-run`, and `--since` deletion, read `dash0 skill show apply`.",
 	},
 	{
 		name:            "time-series-aggregations",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Time series aggregations"},
+		identifierRows:  []string{"Dash0TimeSeriesAggregation"},
 		assetYAMLLabels: []string{"Time series aggregation ("},
 		extraNote: "The command is also available under the shorter alias `tsa`, so `dash0 tsa list` and " +
 			"`dash0 time-series-aggregations list` are the same command.\n\n" +
@@ -252,7 +292,8 @@ var topics = []topicSpec{
 	{name: "traces", sections: []string{"traces get"}},
 	{
 		name:            "views",
-		includeQuickRef: true,
+		quickRefRows:    []string{"Views"},
+		identifierRows:  []string{"View"},
 		assetYAMLLabels: []string{"View:"},
 		extraNote:       deletedAssetNote("views", "view", "views", "ID"),
 	},
@@ -263,6 +304,8 @@ type heading struct {
 	title string // raw title text, as written after the leading #'s
 	start int    // line index of the heading line itself
 }
+
+const skillMDSource = "internal/skill/content/SKILL.md"
 
 func main() {
 	outDir := flag.String("out", "internal/skill/content", "base output directory; references/*.md are written under <out>/references")
@@ -277,12 +320,16 @@ func main() {
 	if err != nil {
 		fatal(fmt.Errorf("failed to read %s: %w", sourceDoc, err))
 	}
+	skillMD, err := os.ReadFile(filepath.Join(repoRoot, skillMDSource))
+	if err != nil {
+		fatal(fmt.Errorf("failed to read %s: %w", skillMDSource, err))
+	}
 
 	headings := parseHeadings(lines)
 
-	quickRef, err := extractSection(lines, headings, "asset type quick reference")
+	tables, err := loadAssetTables(lines)
 	if err != nil {
-		fatal(fmt.Errorf("could not find 'Asset type quick reference' section: %w", err))
+		fatal(err)
 	}
 
 	refsDir := *outDir
@@ -294,25 +341,96 @@ func main() {
 		fatal(err)
 	}
 
+	contents := make(map[string]string, len(topics))
 	for _, spec := range topics {
-		content, err := buildTopic(spec, lines, headings, quickRef)
+		content, err := buildTopic(spec, lines, headings, tables)
 		if err != nil {
 			fatal(fmt.Errorf("topic %q: %w", spec.name, err))
 		}
-		content = transform(content)
-		content = header(spec.name) + content
+		contents[spec.name] = header(spec.name) + transform(content)
+	}
+
+	skillHeadings := headingAnchors(string(skillMD))
+	owners := anchorOwners(contents)
+	for name, content := range contents {
+		contents[name] = rewriteAnchors(content, name, skillHeadings, owners)
+	}
+
+	// Every in-page link must resolve in the file it is in: an agent reads
+	// one topic at a time, so a link to a heading in docs/commands.md that
+	// the topic does not carry leads nowhere. docs/commands.md is checked
+	// too, because rewriteAnchors turns a link to a heading that no file
+	// carries, a typo included, into plain text.
+	var broken []string
+	broken = append(broken, unresolvedAnchors(sourceDoc, strings.Join(lines, "\n"))...)
+	broken = append(broken, unresolvedAnchors(skillMDSource, string(skillMD))...)
+	for _, spec := range topics {
+		broken = append(broken, unresolvedAnchors("references/"+spec.name+".md", contents[spec.name])...)
+	}
+	if len(broken) > 0 {
+		fatal(fmt.Errorf("%d in-page links do not resolve in their file:\n  %s", len(broken), strings.Join(broken, "\n  ")))
+	}
+
+	for _, spec := range topics {
 		outPath := filepath.Join(refsDir, spec.name+".md")
-		if err := os.WriteFile(outPath, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(outPath, []byte(contents[spec.name]), 0o644); err != nil {
 			fatal(err)
 		}
 	}
 }
 
-func buildTopic(spec topicSpec, lines []string, headings []heading, quickRef string) (string, error) {
+var standardSubcommands = []string{"list", "get", "create", "update", "delete"}
+
+// codeList renders items as "`a`, `b`, and `c`".
+func codeList(items []string) string {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = "`" + item + "`"
+	}
+	switch len(quoted) {
+	case 1:
+		return quoted[0]
+	case 2:
+		return quoted[0] + " and " + quoted[1]
+	}
+	return strings.Join(quoted[:len(quoted)-1], ", ") + ", and " + quoted[len(quoted)-1]
+}
+
+func buildTopic(spec topicSpec, lines []string, headings []heading, tables assetTables) (string, error) {
 	var b strings.Builder
 
-	if spec.includeQuickRef {
-		b.WriteString(quickRef)
+	subcommands := spec.subcommands
+	if len(subcommands) == 0 {
+		subcommands = standardSubcommands
+	}
+	// The command that writes a document besides apply: create, or update
+	// for a kind without create.
+	writer := "update"
+	if slices.Contains(subcommands, "create") {
+		writer = "create"
+	}
+
+	if len(spec.quickRefRows) > 0 {
+		rows, err := tables.quickRef.rows(spec.quickRefRows)
+		if err != nil {
+			return "", fmt.Errorf("asset type quick reference: %w", err)
+		}
+		b.WriteString("### Quick reference\n\n")
+		b.WriteString(rows)
+		fmt.Fprintf(&b, "\n\nThe %s subcommands and `--dry-run` "+
+			"work as described in \"How asset commands work\" in `dash0 skill show`. "+
+			"The output formats differ between commands, so check `--help` for the ones a subcommand accepts.\n\n", codeList(subcommands))
+	}
+
+	if len(spec.identifierRows) > 0 {
+		rows, err := tables.identifiers.rows(spec.identifierRows)
+		if err != nil {
+			return "", fmt.Errorf("identifier table: %w", err)
+		}
+		b.WriteString("### Identifier\n\n")
+		fmt.Fprintf(&b, "`%s` and `apply` read the identifier below to decide whether a document creates or "+
+			"updates an asset, and `apply --since` finds a removed document by it.\n\n", writer)
+		b.WriteString(rows)
 		b.WriteString("\n\n")
 	}
 
@@ -478,56 +596,6 @@ var alwaysRewriteAnchors = map[string]string{
 	"](documentation.md#code-blocks)": "](https://github.com/dash0hq/dash0-cli/blob/main/docs/documentation.md#code-blocks)",
 }
 
-// intraDocAnchorRewrites are anchor targets defined inside docs/commands.md
-// itself; if the extracted topic does not include the target heading, the
-// link is a dangling in-file anchor. Rewrite to the absolute GitHub URL
-// only in that case, so topics that happen to include the heading locally
-// (e.g. metrics.md carries its own `#### Filter syntax`) keep the fast
-// in-file link.
-var intraDocAnchorRewrites = map[string]string{
-	"explorer-deep-links":              "https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#explorer-deep-links",
-	"filter-syntax":                    "https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#filter-syntax",
-	"precision-mode-adaptive-sampling": "https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#precision-mode-adaptive-sampling",
-	"telemetry-transformation-rules":   "https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#telemetry-transformation-rules",
-}
-
-// hasHeadingAnchor reports whether content contains a heading whose
-// GitHub-flavored-Markdown slug matches anchor. The slug rules used here
-// mirror the common case: lowercase, spaces → hyphens, backticks and
-// parentheses stripped, alphanumerics and hyphens preserved. This is
-// approximate but sufficient for the anchors intraDocAnchorRewrites carries.
-func hasHeadingAnchor(content, anchor string) bool {
-	for _, line := range strings.Split(content, "\n") {
-		m := sectionHeadingRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		if slugify(m[1]) == anchor {
-			return true
-		}
-	}
-	return false
-}
-
-func slugify(heading string) string {
-	s := strings.ToLower(heading)
-	s = strings.ReplaceAll(s, "`", "")
-	s = strings.ReplaceAll(s, "(", "")
-	s = strings.ReplaceAll(s, ")", "")
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == ' ':
-			b.WriteRune('-')
-		case r == '-':
-			b.WriteRune('-')
-		}
-	}
-	return b.String()
-}
-
 // flagTablePointerFor returns the `_For the exact, always-current flag list_`
 // pointer with `<command>` substituted for the enclosing subcommand where
 // available. Falls back to a generic pointer at the topic's `--help` when the
@@ -574,9 +642,8 @@ func currentSubcommand(heading string) string {
 
 // transform strips flag tables (replacing each with a pointer to the
 // enclosing subcommand's `--agent-mode <command> --help`) and rewrites the
-// non-portable cross-references to `documentation.md#code-blocks` and to
-// SKILL.md-level anchors (`#filter-syntax`, `#precision-mode-adaptive-sampling`)
-// that only resolve when reading docs/commands.md wholesale.
+// non-portable cross-reference to `documentation.md#code-blocks`. In-page
+// anchors are rewritten later, by rewriteAnchors, once every topic is built.
 func transform(content string) string {
 	lines := strings.Split(content, "\n")
 	var out []string
@@ -604,15 +671,6 @@ func transform(content string) string {
 	result := strings.Join(out, "\n")
 	for src, dst := range alwaysRewriteAnchors {
 		result = strings.ReplaceAll(result, src, dst)
-	}
-	// Only rewrite in-file anchor links whose target heading is not
-	// present in this topic — otherwise the link is fine as-is and the
-	// external rewrite would be a UX regression.
-	for anchor, url := range intraDocAnchorRewrites {
-		if hasHeadingAnchor(result, anchor) {
-			continue
-		}
-		result = strings.ReplaceAll(result, "](#"+anchor+")", "]("+url+")")
 	}
 	return result
 }
@@ -682,4 +740,266 @@ func deletedAssetNote(command, singular, plural, key string) string {
 		"of a deleted %[2]s bring it back and print `restored`; `apply` and `%[1]s update` then show a diff of "+
 		"any other fields that changed. `%[1]s update --dry-run` prints `would be restored` instead, and the "+
 		"%[2]s stays deleted.", command, singular, plural, key)
+}
+
+// assetTable is a Markdown table from docs/commands.md whose rows are keyed
+// by their first cell.
+type assetTable struct {
+	header string // header and separator rows
+	byKey  map[string]string
+}
+
+type assetTables struct {
+	quickRef    assetTable // "Asset type quick reference"
+	identifiers assetTable // the identifier table of "Asset identifiers and idempotent upsert"
+}
+
+func loadAssetTables(lines []string) (assetTables, error) {
+	quickRef, err := loadTable(lines, "| Asset type | Command | Notes |")
+	if err != nil {
+		return assetTables{}, err
+	}
+	identifiers, err := loadTable(lines, "| Kind | Identifier field | Notes |")
+	if err != nil {
+		return assetTables{}, err
+	}
+	return assetTables{quickRef: quickRef, identifiers: identifiers}, nil
+}
+
+// loadTable finds the single table whose header row is headerRow and keys
+// its data rows by their first cell, with backticks stripped.
+func loadTable(lines []string, headerRow string) (assetTable, error) {
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == headerRow {
+			if start != -1 {
+				return assetTable{}, fmt.Errorf("table %q appears more than once in %s", headerRow, sourceDoc)
+			}
+			start = i
+		}
+	}
+	if start == -1 || start+1 >= len(lines) {
+		return assetTable{}, fmt.Errorf("table %q not found in %s", headerRow, sourceDoc)
+	}
+	t := assetTable{header: lines[start] + "\n" + lines[start+1], byKey: map[string]string{}}
+	for i := start + 2; i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|"); i++ {
+		cells := strings.Split(strings.TrimSpace(lines[i]), "|")
+		if len(cells) < 2 {
+			continue
+		}
+		key := strings.TrimSpace(strings.ReplaceAll(cells[1], "`", ""))
+		t.byKey[key] = lines[i]
+	}
+	return t, nil
+}
+
+// rows returns the table's header followed by the rows for keys, in order.
+func (t assetTable) rows(keys []string) (string, error) {
+	out := []string{t.header}
+	for _, k := range keys {
+		row, ok := t.byKey[k]
+		if !ok {
+			return "", fmt.Errorf("no row %q", k)
+		}
+		out = append(out, row)
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+// skillAnchorAliases maps docs/commands.md anchors whose content SKILL.md
+// covers under another heading to that heading's anchor.
+var skillAnchorAliases = map[string]string{
+	"routing-rule": "asset-identifiers-and-idempotent-upsert",
+}
+
+var (
+	atxHeadingRe = regexp.MustCompile(`^#{1,6}\s+(.*?)\s*#*\s*$`)
+	anchorLinkRe = regexp.MustCompile(`\[([^\]]*)\]\(#([^)\s]+)\)`)
+	nonSlugRe    = regexp.MustCompile(`[^\w\- ]`)
+)
+
+// githubSlug returns the anchor GitHub generates for a heading: lowercase,
+// characters other than word characters, hyphens, and spaces dropped, and
+// spaces turned into hyphens.
+func githubSlug(heading string) string {
+	s := nonSlugRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(heading)), "")
+	return strings.ReplaceAll(s, " ", "-")
+}
+
+// forEachProseLine calls fn for every line of content outside fenced code
+// blocks, where neither headings nor links are Markdown.
+func forEachProseLine(content string, fn func(i int, line string)) {
+	inFence := false
+	for i, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			inFence = !inFence
+			continue
+		}
+		if !inFence {
+			fn(i, line)
+		}
+	}
+}
+
+// headingAnchors maps the anchor of every heading in content to its text.
+func headingAnchors(content string) map[string]string {
+	anchors := map[string]string{}
+	forEachProseLine(content, func(_ int, line string) {
+		if m := atxHeadingRe.FindStringSubmatch(line); m != nil {
+			anchors[githubSlug(m[1])] = strings.ReplaceAll(m[1], "`", "")
+		}
+	})
+	return anchors
+}
+
+// anchorOwners maps each heading anchor to the topic that carries it, the
+// first in alphabetical order when several do.
+func anchorOwners(contents map[string]string) map[string]string {
+	names := make([]string, 0, len(contents))
+	for name := range contents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	owners := map[string]string{}
+	for _, name := range names {
+		for anchor := range headingAnchors(contents[name]) {
+			if _, taken := owners[anchor]; !taken {
+				owners[anchor] = name
+			}
+		}
+	}
+	return owners
+}
+
+// rewriteAnchors keeps an in-page link whose heading is in the topic, and
+// turns every other one into its link text plus a pointer to where the
+// section is: SKILL.md (`dash0 skill show`), another topic
+// (`dash0 skill show <topic>`), or, when no part of the bundle carries it,
+// nothing.
+func rewriteAnchors(content, topic string, skillHeadings, owners map[string]string) string {
+	local := headingAnchors(content)
+	lines := strings.Split(content, "\n")
+	forEachProseLine(content, func(i int, line string) {
+		lines[i] = rewriteLineAnchors(line, func(anchor string) (linkTarget, bool) {
+			if _, ok := local[anchor]; ok {
+				return linkTarget{}, true
+			}
+			skillAnchor := anchor
+			if alias, ok := skillAnchorAliases[anchor]; ok {
+				skillAnchor = alias
+			}
+			if title, ok := skillHeadings[skillAnchor]; ok {
+				return linkTarget{skillTitle: title}, false
+			}
+			if owner, ok := owners[anchor]; ok && owner != topic {
+				return linkTarget{topic: owner}, false
+			}
+			return linkTarget{}, false
+		})
+	})
+	return strings.Join(lines, "\n")
+}
+
+// linkTarget is where the section of a rewritten link is: a SKILL.md heading
+// or another topic. Neither is set when no part of the bundle carries it.
+type linkTarget struct {
+	skillTitle string
+	topic      string
+}
+
+var (
+	// seeBeforeLinkRe matches "see " or "see the " right before a link.
+	seeBeforeLinkRe = regexp.MustCompile(`(?i)\bsee (the )?$`)
+	// clauseEndRe matches where the clause after a link ends.
+	clauseEndRe = regexp.MustCompile(`\)| — |;|, |\.(\s|$)`)
+)
+
+// rewriteLineAnchors rewrites the in-page links of one line, last to first,
+// so the text before each link is still the original when it is read.
+//
+// A link after "see" or "see the" already reads as a pointer, so it names the
+// destination in place: `see "<heading>" in `dash0 skill show“, or
+// `see <text> in `dash0 skill show <topic>“. Any other link keeps its text
+// and gets a "(see …)" pointer after it. A pointer for a link followed by a
+// possessive ("'s") goes to the end of the clause, so the possessive still
+// attaches to the link text.
+func rewriteLineAnchors(line string, resolve func(anchor string) (linkTarget, bool)) string {
+	matches := anchorLinkRe.FindAllStringSubmatchIndex(line, -1)
+	for k := len(matches) - 1; k >= 0; k-- {
+		m := matches[k]
+		text, anchor := line[m[2]:m[3]], line[m[4]:m[5]]
+		target, keep := resolve(anchor)
+		if keep {
+			continue
+		}
+		before, after := line[:m[0]], line[m[1]:]
+		if target == (linkTarget{}) {
+			line = before + text + after
+			continue
+		}
+
+		if sm := seeBeforeLinkRe.FindStringSubmatchIndex(before); sm != nil {
+			if sm[2] >= 0 && !strings.HasPrefix(after, " section") {
+				before = before[:sm[2]] // drop "the "
+			}
+			name := text
+			if target.skillTitle != "" {
+				name = "\"" + target.skillTitle + "\""
+			}
+			switch {
+			case strings.HasPrefix(after, "'s"):
+				// "see X in `dash0 skill show`'s Y" would not read; put the
+				// pointer after "X's Y".
+				line = before + name + insertAtClauseEnd(after, " in "+showCommand(target))
+			case strings.HasPrefix(after, " section"):
+				line = before + name + " section of " + showCommand(target) + strings.TrimPrefix(after, " section")
+			default:
+				line = before + name + " in " + showCommand(target) + after
+			}
+			continue
+		}
+
+		pointer := " (see " + showCommand(target) + ")"
+		if target.skillTitle != "" {
+			pointer = " (see \"" + target.skillTitle + "\" in " + showCommand(target) + ")"
+		}
+		if strings.HasPrefix(after, "'s") {
+			line = before + text + insertAtClauseEnd(after, pointer)
+		} else {
+			line = before + text + pointer + after
+		}
+	}
+	return line
+}
+
+// showCommand is the `dash0 skill show` call that prints target.
+func showCommand(target linkTarget) string {
+	if target.topic != "" {
+		return "`dash0 skill show " + target.topic + "`"
+	}
+	return "`dash0 skill show`"
+}
+
+// insertAtClauseEnd inserts s where the clause that text starts ends.
+func insertAtClauseEnd(text, s string) string {
+	end := len(text)
+	if loc := clauseEndRe.FindStringIndex(text); loc != nil {
+		end = loc[0]
+	}
+	return text[:end] + s + text[end:]
+}
+
+// unresolvedAnchors lists the in-page links of content whose anchor is not a
+// heading of content.
+func unresolvedAnchors(file, content string) []string {
+	local := headingAnchors(content)
+	var out []string
+	forEachProseLine(content, func(i int, line string) {
+		for _, m := range anchorLinkRe.FindAllStringSubmatch(line, -1) {
+			if _, ok := local[m[2]]; !ok {
+				out = append(out, fmt.Sprintf("%s:%d: #%s", file, i+1, m[2]))
+			}
+		}
+	})
+	return out
 }

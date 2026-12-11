@@ -2,6 +2,22 @@
 
 # teams
 
+### Quick reference
+
+| Asset type | Command | Notes |
+|------------|---------|-------|
+| Teams | `dash0 --experimental teams <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` accepts `-f <file>` for a declarative `TeamDefinitionV1Alpha1` document, or a positional `<name>` for the imperative form. `spec.members` and `--member` accept either an email address or an internal member id; the server resolves emails. |
+
+The `list`, `get`, `create`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
+
+### Identifier
+
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
+
+| Kind | Identifier field | Notes |
+|------|------------------|-------|
+| `Dash0Team` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`). An exported SSO/SCIM team keeps its `dash0.com/id`, so it updates at the id even though the teams endpoint cannot resolve its `saml://...` origin. `spec.members` accepts email addresses or internal member ids interchangeably |
+
 ### `teams list` (experimental)
 
 List all teams in the organization.
@@ -53,9 +69,9 @@ Members: 2
 Create a team. Two modes are supported.
 
 **Declarative** — read a `TeamDefinitionV1Alpha1` YAML/JSON document.
-The team follows the [routing rule](#routing-rule): the CLI reads `dash0.com/id` first and updates the team at the id when it exists.
+The team follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): the CLI reads `dash0.com/id` first and updates the team at the id when it exists.
 Otherwise it writes by `dash0.com/origin`, or by the origin it infers when the document has none, so creating the same document again updates the same team.
-See the [Asset identifiers and idempotent upsert](#asset-identifiers-and-idempotent-upsert) section for the full rationale.
+See the "Asset identifiers and idempotent upsert" section of `dash0 skill show` for the full rationale.
 
 ```bash
 dash0 -X teams create -f <file>
@@ -100,7 +116,7 @@ dash0 -X teams update [<id>] -f <file> [--dry-run]
 ```
 
 The file must have the same shape `teams create -f` accepts and `teams get -o yaml` produces, so the export → edit → reapply loop round-trips cleanly.
-If the positional `<id>` argument is omitted, the CLI derives the target team from the document's `dash0.com/id` label, then its `dash0.com/origin` label, as `apply` does; see the [routing rule](#routing-rule).
+If the positional `<id>` argument is omitted, the CLI derives the target team from the document's `dash0.com/id` label, then its `dash0.com/origin` label, as `apply` does; see "Asset identifiers and idempotent upsert" in `dash0 skill show`.
 When both a positional `<id>` and one of the labels are present, the argument must match the origin or the id in the file; otherwise the command fails before any API call.
 
 Unlike `teams create -f`, `teams update -f` does not create a new team on 404 — the team must already exist.
@@ -253,4 +269,24 @@ Remove a member by email address:
 ```bash
 $ dash0 -X teams remove-members <team-id> <email-address> --force
 1 member removed from team "<team-id>"
+```
+
+Team (organization-level, no `--dataset`, requires `--experimental`):
+
+```yaml
+apiVersion: dash0.com/v1alpha1
+kind: Dash0Team
+metadata:
+  name: backend-team
+  labels:
+    dash0.com/origin: dash0-cli_backend-team
+spec:
+  display:
+    name: Backend Team
+    color:
+      from: "#FF6B6B"
+      to: "#4ECDC4"
+  members:
+    - alice@example.com
+    - bob@example.com
 ```

@@ -25,7 +25,7 @@ If any document fails validation, no changes are made.
 
 Supported `kind` values: `Dashboard`, `EphemeralDashboard`, `PersesDashboard`, `CheckRule`, `PrometheusRule`, `SyntheticCheck`, `SLO`, `View`, `Dash0SpamFilter`, `Dash0NotificationChannel`, `Dash0Dataset`, `Dash0Team`, `Dash0TimeSeriesAggregation`, `Dash0SignalToMetrics`, `Dash0Sampling`, `Dash0TelemetryTransformationRule`, `Dash0Skill`, `Dash0AwsMetricScrapeConfig`, `Dash0AwsLogGroupInstrumentationPolicy`, `Dash0GenerativeAiEvaluation`, `DarkplaneRepositorySettings`.
 `Dash0AuthToken` is not supported yet and fails validation: the API returns a new token's secret only once, and `apply` has no safe place to deliver it.
-Use [`auth-tokens create`](#auth-tokens-create-experimental) instead.
+Use `auth-tokens create` (see `dash0 skill show auth-tokens`) instead.
 A single file may contain multiple documents separated by `---`.
 
 For `Dash0SpamFilter`, the `apiVersion` field on the document selects the schema (`v1alpha1` or `v1alpha2`); a missing value defaults to `v1alpha1`.
@@ -41,27 +41,27 @@ Two check rules in one run that resolve to the same ID, or without an ID to the 
 This covers `CheckRule` documents and the per-alert IDs of `PrometheusRule` CRDs, in one file or across files.
 
 `Dash0NotificationChannel` documents are dispatched to the organization-level notification-channels endpoint and are not associated with a dataset.
-They follow the [routing rule](#routing-rule), so a document without an identifier is created by its inferred origin, and the next apply updates the same channel.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), so a document without an identifier is created by its inferred origin, and the next apply updates the same channel.
 `spec.routing.assets` is API-managed: the API populates it as a back-reference when a check rule or synthetic check binds to the channel, and ignores any value supplied on write.
 Exported definitions never carry the field (`get`/`list` omit it from `-o yaml`/`-o json` output).
 The CLI warns when an applied document carries a non-empty `spec.routing.assets`.
 To bind a check rule, set the `dash0.com/notification-channel-ids` annotation on the check rule; to bind a synthetic check, set `spec.notifications.channels` on the synthetic check.
 
-`SLO` documents follow the [routing rule](#routing-rule): `dash0.com/id` first, then `dash0.com/origin`, never POST.
+`SLO` documents follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): `dash0.com/id` first, then `dash0.com/origin`, never POST.
 SLO IDs are assigned by the server (`slo_<ulid>`), so a hand-written SLO document pins `dash0.com/origin`, or relies on the inferred origin.
 An SLO exported from the Dash0 platform UI keeps its `dash0.com/id`, so applying it again updates the SLO it came from.
 An SLO exported from another organization has an id that is not found there, so the SLO is created by its origin, and the next apply updates the same SLO.
 
 `Dash0GenerativeAiEvaluation` documents are evals, dispatched to the dataset-scoped generative AI evaluations endpoint.
-They follow the [routing rule](#routing-rule), the same as `SLO` documents above.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), the same as `SLO` documents above.
 `metadata.name` is unique per dataset, so an eval that an earlier CLI version created by POST, at a server-assigned origin, makes the next apply fail with a name collision until you delete that eval or set its origin in the document.
-See [Eval documents](#eval-documents-experimental) for the fields the CLI removes before it writes and the fields that cannot change after create.
+See Eval documents in `dash0 skill show evals` for the fields the CLI removes before it writes and the fields that cannot change after create.
 
 `Dash0Dataset` documents are dispatched to the organization-level datasets endpoint (not associated with a dataset).
 The slug, in `spec.slug` or `metadata.labels["dash0.com/id"]`, is required: a document without it fails during the validation phase, before any document in the run is applied.
 So does a document whose `apiVersion` is missing or not `dash0.com/v1alpha1`.
 Two datasets with different slugs that would be created at the same `dash0.com/origin`, explicit or inferred, also fail validation, because a slug cannot change and the second write would fail after the first was applied.
-They follow the [routing rule](#routing-rule), with the slug as the id: on hit the CLI updates the dataset at its slug, and on 404 it creates the dataset by its `dash0.com/origin`, or by the origin it infers from the slug.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), with the slug as the id: on hit the CLI updates the dataset at its slug, and on 404 it creates the dataset by its `dash0.com/origin`, or by the origin it infers from the slug.
 Creating a dataset with the slug of a dataset deleted in the last 30 days restores that dataset: a view created in it before the delete is back after the create.
 Only the creation time and the version reset, and the settings come from the request.
 `apply` prints `created` for a restore, as it does for a new dataset.
@@ -71,7 +71,7 @@ A dataset document has no telemetry filters: spam filters own them, and creating
 
 `Dash0Skill` documents are Agent0 custom skills, dispatched to the organization-level custom skills endpoint (not associated with a dataset).
 A document without a `SKILL.md` file in `spec.files` fails during the validation phase.
-They follow the [routing rule](#routing-rule): `dash0.com/id` first, then `dash0.com/origin`, never POST.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): `dash0.com/id` first, then `dash0.com/origin`, never POST.
 Without an origin, the CLI infers one from the skill name in the `SKILL.md` frontmatter, so renaming the skill there creates a new skill.
 A skill that an earlier CLI version created by POST has a server-assigned origin, so applying the same document again fails with a name collision.
 Find that skill's origin with `dash0 -X agent0 skills list -o wide`, set it as `dash0.com/origin` in the document, and apply again to update it, or delete that skill.
@@ -81,14 +81,14 @@ The `admin` grant the server adds to every skill is left out of the request and 
 A skill name already used by another skill, and a `defaultEnabled` the caller may not change, fail with an error that names the cause and the fix.
 
 `Dash0Team` documents are dispatched to the organization-level teams endpoint (also not associated with a dataset).
-They follow the [routing rule](#routing-rule): `dash0.com/id` first, then `dash0.com/origin`, never POST.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): `dash0.com/id` first, then `dash0.com/origin`, never POST.
 An exported SSO/SCIM-provisioned team keeps its `dash0.com/id`, so it updates at the id, even though the teams endpoint cannot resolve its `saml://...` origin.
 A team exported from another organization has an id that is not found there, so the team is created by its origin.
 `spec.members` accepts either email addresses (recommended for GitOps) or internal member ids; the server resolves emails during reconciliation and rejects unresolvable ones with a single 400 listing every offender.
 Requires `--experimental`.
 
 `Dash0TimeSeriesAggregation` documents are dispatched to the dataset-scoped time series aggregations endpoint.
-They follow the [routing rule](#routing-rule), so a document without `dash0.com/origin` is created by its inferred origin.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), so a document without `dash0.com/origin` is created by its inferred origin.
 Every call requires the organization admin role.
 The CLI does not check the role before it starts, so a non-admin token fails partway through the apply instead of during validation.
 In a directory that holds an aggregation next to other kinds, the run stops at the aggregation.
@@ -97,12 +97,12 @@ Grant the admin role, or keep aggregations in their own `-f` target, so a role f
 
 > [!IMPORTANT]
 > Time series aggregation origins are unique per organization, while each aggregation belongs to exactly one dataset.
-> You therefore cannot apply one document with an explicit origin to two datasets; see [Routing rule](#routing-rule).
+> You therefore cannot apply one document with an explicit origin to two datasets; see "Asset identifiers and idempotent upsert" in `dash0 skill show`.
 > The second apply fails with `400 ... associated with a different dataset`, and the CLI adds a hint naming the organization-wide origin namespace.
 > Use a distinct origin per dataset, for example `dash0-cli_http-server-request-duration-staging`.
 
 `Dash0SignalToMetrics` documents are signal-to-metrics rules, dispatched to the dataset-scoped signal-to-metrics endpoint.
-They follow the [routing rule](#routing-rule): `dash0.com/id` first, then `dash0.com/origin`, never POST.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): `dash0.com/id` first, then `dash0.com/origin`, never POST.
 A rule exported from another organization has an id that is not found there, so the rule is created by its origin, without the id, and the next apply updates the same rule.
 Origins are unique per organization while each rule belongs to one dataset, as for time series aggregations.
 The GET finds a rule whatever `--dataset` says, so the CLI compares the stored rule's dataset with `--dataset` before it writes.
@@ -110,14 +110,14 @@ Applying a document to a second dataset therefore fails with an error that names
 Use a distinct origin per dataset.
 
 `Dash0Sampling` documents are sampling rules, dispatched to the dataset-scoped sampling rules endpoint.
-They follow the [routing rule](#routing-rule), the same as `Dash0SignalToMetrics` documents above.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), the same as `Dash0SignalToMetrics` documents above.
 A document without `spec.enabled` or `spec.conditions`, with more than 32 `ottl` and `error` conditions, or with `spec.rateLimit` on a rule whose conditions are all `probabilistic`, fails during the validation phase, before any document in the run is applied.
 Origins and IDs are unique per organization while each rule belongs to one dataset.
 The GET honors `--dataset`, so a rule stored in another dataset fails it with an error that names the cause, before anything is written, and `diff` reports the same error.
-Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see [Sampling rules](#sampling-rules).
+Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see Sampling rules in `dash0 skill show sampling-rules`.
 
 `Dash0TelemetryTransformationRule` documents use the dataset-scoped telemetry transformation rules endpoint.
-They follow the [routing rule](#routing-rule), and support multi-document files, `--dry-run`, and `--since`.
+They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), and support multi-document files, `--dry-run`, and `--since`.
 An update sends the stored `metadata.annotations["dash0.com/updated-at"]` and ignores the file's, so a file exported with `get` can be applied again after the rule changed.
 Use `update -f` with an explicit token to fail with `superseded_version` when the rule changed since the export.
 A create never sends `dash0.com/updated-at`.
@@ -125,7 +125,7 @@ The GET does not return deleted rules or rules in another dataset, so both are w
 
 Every replacement includes exactly the document's examples; missing `spec.examples` removes stored examples.
 Use single-rule `get` exports when examples must survive, not `list` exports.
-The [rule document format](https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#telemetry-transformation-rules) uses ordered named transformations and has no `apiVersion` field.
+The rule document format (see `dash0 skill show telemetry-transformation-rules`) uses ordered named transformations and has no `apiVersion` field.
 
 `Dash0AwsMetricScrapeConfig` documents replace the CloudWatch metric scrape config of the AWS integration named by `metadata.labels["dash0.com/id"]`.
 They are organization-level: the integration decides the dataset, and `--dataset` is not sent.
@@ -138,7 +138,7 @@ These checks run during the validation phase, before any document in the run is 
 - A label or annotation that the API ignores prints a warning.
   The labels and annotations that `aws-metric-scrape-configs get -o yaml` exports are not warned about.
 
-They do not follow the [routing rule](#routing-rule): the integration id is the only key, and an unknown integration fails, because the CLI cannot create an integration.
+They do not follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): the integration id is the only key, and an unknown integration fails, because the CLI cannot create an integration.
 The first config of an integration sends `dash0.com/origin`, or the origin the CLI infers from the integration id.
 Dash0 keeps the origin of the first writer until the config is cleared, and ignores it on later writes, so an update never sends it.
 A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
@@ -155,7 +155,7 @@ These checks run during the validation phase, before any document in the run is 
 - A label or annotation that the API ignores prints a warning.
   The labels and annotations that `aws-log-group-policies get -o yaml` exports are not warned about.
 
-They do not follow the [routing rule](#routing-rule): the integration id is the only key.
+They do not follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): the integration id is the only key.
 The read cannot tell an unknown integration from one without a policy, so the plan, a dry run, and `diff` show it as a create; the write then fails with the integration not found.
 The CLI sends the revision it read as `dash0.com/version`, so the write fails when the policy changed between that read and the write, and the printed diff is always the one written; re-run the command to read the policy again.
 A `dash0.com/version` in the file is ignored, so the file still replaces changes made in the UI since it was exported.
@@ -163,7 +163,7 @@ The first policy of an integration, or the first after a delete, sends `dash0.co
 A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds.
 `apply` prints `created` when the integration had no policy or a deleted one, and a diff otherwise.
 
-`DarkplaneRepositorySettings` documents replace the AutoMerge settings of a repository, as [`automerge settings update`](#automerge-settings-update-experimental) does.
+`DarkplaneRepositorySettings` documents replace the AutoMerge settings of a repository, as `automerge settings update` (see `dash0 skill show automerge`) does.
 The repository is the one in `metadata.labels["dash0.com/id"]`, or else the `owner/repo` slug in `metadata.name`.
 They are organization-level, so `--dataset` is not sent, and `apply` accepts them without `--experimental`.
 These checks run during the validation phase, before any document in the run is applied:
@@ -221,7 +221,7 @@ Dry run: 1 document validated
 `--since <ref>` turns `apply` into a full GitOps sync, not just create/update: it additionally deletes any asset whose definition existed in `-f`'s scanned scope at `<ref>` but is no longer present in the current contents.
 `<ref>` accepts any revision expression `git` itself accepts — a commit SHA, a branch or tag name, or a relative expression like `HEAD~1` — and `-f`'s target must be inside a git repository (a single file or a directory both work).
 
-Deletion detection is by identifier — the asset's `dash0.com/id` or `dash0.com/origin`, per the [asset identifiers table](#asset-identifiers-and-idempotent-upsert), or the [inferred origin](#routing-rule) of a document without either — never by file path, so moving or renaming a file within the scanned scope is not a deletion.
+Deletion detection is by identifier — the asset's `dash0.com/id` or `dash0.com/origin`, per the asset identifiers table (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), or the inferred origin (see "Asset identifiers and idempotent upsert" in `dash0 skill show`) of a document without either — never by file path, so moving or renaming a file within the scanned scope is not a deletion.
 `--since` requires `--experimental`/`-X`.
 `apply` itself is not gated: every other flag, including `--dry-run`, is completely unaffected when `--since` is not passed.
 
@@ -333,7 +333,7 @@ Are you sure you want to delete Dashboard "Old Dashboard" (b2c3d4e5-...), remove
 Dashboard "Old Dashboard" (b2c3d4e5-...) deleted
 ```
 
-A removed view, check rule, synthetic check, SLO, eval, signal-to-metrics rule, sampling rule, or Agent0 skill document is deleted where `apply` wrote it, as for the other kinds that follow the [routing rule](#routing-rule): at its `dash0.com/id`, or at its `dash0.com/origin` or inferred origin when the id is not found.
+A removed view, check rule, synthetic check, SLO, eval, signal-to-metrics rule, sampling rule, or Agent0 skill document is deleted where `apply` wrote it, as for the other kinds that follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): at its `dash0.com/id`, or at its `dash0.com/origin` or inferred origin when the id is not found.
 A removed check rule with an `id` is always deleted at that id, because `apply` creates a check rule whose id is not found at that id.
 Each uses the same API call as its `delete` command.
 For an SLO, eval, signal-to-metrics rule, or sampling rule identified by `dash0.com/id` alone, `--since` prints a warning, because one that an earlier CLI version created by POST sits at a server-assigned id that the delete misses.
@@ -355,7 +355,7 @@ Dash0 stops scraping CloudWatch metrics for that integration, and the integratio
 
 A `Dash0AwsLogGroupInstrumentationPolicy` document removed since `<ref>` deletes the integration's policy with the `keep` disposition: the log groups it forwards keep forwarding.
 A policy that is already deleted with `keep` is deleted with `keep` again, which restarts a cleanup that failed to start; one deleted with `remove` is left alone, so the `remove` stays in effect.
-Removing forwarding needs explicit consent, which only [`aws-log-group-policies delete --remove-forwarding`](#aws-log-group-policies-delete-experimental) gives.
+Removing forwarding needs explicit consent, which only `aws-log-group-policies delete --remove-forwarding` (see `dash0 skill show aws-log-group-policies`) gives.
 
 A `DarkplaneRepositorySettings` document removed since `<ref>` resets the repository's AutoMerge settings to the defaults and prints `cleared`.
 The repository and its earlier settings versions are kept.
@@ -376,7 +376,7 @@ View "Checkout errors" (dash0-cli_3f2a9c0e5d7b41a8b6e1c2d4f5a6b7c8) deleted
 
 `--since` reads the inferred origin before it deletes there, because several delete endpoints report success for an asset that does not exist.
 When nothing is there, it prints a warning and deletes nothing, for example for an asset that an earlier dash0 version created at a server-assigned origin, or one applied with another dataset.
-`--dry-run` never reads from Dash0, so it still lists that deletion; use [`diff --since`](#diff-experimental) to see only the deletions `apply` makes.
+`--dry-run` never reads from Dash0, so it still lists that deletion; use `diff --since` (see `dash0 skill show diff`) to see only the deletions `apply` makes.
 
 When the current files hold a document of the same kind and `metadata.name` with only a `dash0.com/id`, `--since` does not delete at the inferred origin, because `apply` writes that document there when its id is not found.
 
@@ -409,7 +409,7 @@ alerts.yaml: PrometheusRule "service-alerts" (c3d4e5f6-...) created
 Check rule "service-alerts - HighLatency" deleted
 ```
 
-Removing the whole CRD (the file or document disappears entirely, rather than one alert within it) deletes every alerting rule the CRD had, plus its recording rule if it had one — for a [multi-alert CRD](#multi-alert-prometheusrule-crds), that means one delete call per alert's own derived id, not one call against the CRD's literal `dash0.com/id` label, since that label alone was never each alert's real check-rule id to begin with.
+Removing the whole CRD (the file or document disappears entirely, rather than one alert within it) deletes every alerting rule the CRD had, plus its recording rule if it had one — for a multi-alert CRD (see `dash0 skill show check-rules`), that means one delete call per alert's own derived id, not one call against the CRD's literal `dash0.com/id` label, since that label alone was never each alert's real check-rule id to begin with.
 Each alert and the recording rule are deleted where `apply` wrote them.
 An alert with an id is deleted at that id, found or not, and the recording rule at its id, or at its origin or inferred origin when the id is not found.
 

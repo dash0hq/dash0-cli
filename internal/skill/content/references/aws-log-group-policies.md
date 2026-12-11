@@ -2,29 +2,21 @@
 
 # aws-log-group-policies
 
-### Asset type quick reference
+### Quick reference
 
 | Asset type | Command | Notes |
 |------------|---------|-------|
-| Dashboards | `dash0 dashboards <subcommand>` | `create` also accepts PersesDashboard CRD files, and the same dashboard document with `kind: EphemeralDashboard` and a `spec.ttl`. Also has the experimental `preview`; see [Ephemeral dashboards](#ephemeral-dashboards-experimental) |
-| Check rules | `dash0 check-rules <subcommand>` | `create` also accepts PrometheusRule CRD files |
-| Synthetic checks | `dash0 synthetic-checks <subcommand>` | |
-| SLOs | `dash0 slos <subcommand>` | Dataset-scoped; documents use `apiVersion: openslo.com/v1`, `kind: SLO` — a supported subset of OpenSLO v1 with a domain-qualified `apiVersion`, not upstream-identical |
-| Evals | `dash0 --experimental evals <subcommand>` | Experimental. Dataset-scoped generative AI evaluations; `kind: Dash0GenerativeAiEvaluation`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). See [Eval documents](#eval-documents-experimental) |
-| Views | `dash0 views <subcommand>` | |
-| Recording rules | `dash0 recording-rules <subcommand>` | Uses PrometheusRule CRD format |
-| Notification channels | `dash0 notification-channels <subcommand>` | Organization-level (no `--dataset`) |
-| Spam filters | `dash0 spam-filters <subcommand>` | Dataset-scoped; `create`/`update` accept v1alpha1 (`spec.contexts`) and v1alpha2 (`spec.context`). The `dash0.com/enabled` annotation turns a filter off; see [Spam filters](#spam-filters) |
-| Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
-| Signal-to-metrics rules | `dash0 signal-to-metrics-rules <subcommand>` (alias `s2m`) | Dataset-scoped. `kind: Dash0SignalToMetrics`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Also has `test`, which counts the signals a rule matches without creating it; see [Signal-to-metrics rules](#signal-to-metrics-rules) |
-| Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
-| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
-| Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
-| AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. `apply` accepts `DarkplaneRepositorySettings` documents, and `apply --since` resets the settings of a removed document to the defaults |
-| AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
 | AWS log-group policies | `dash0 --experimental aws-log-group-policies <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has at most one policy, addressed by the integration id. `update` creates or replaces it. `delete` keeps forwarding the matched log groups unless `--remove-forwarding` is given |
-| Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
-| Teams | `dash0 --experimental teams <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` accepts `-f <file>` for a declarative `TeamDefinitionV1Alpha1` document, or a positional `<name>` for the imperative form. `spec.members` and `--member` accept either an email address or an internal member id; the server resolves emails. |
+
+The `get`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
+
+### Identifier
+
+`update` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
+
+| Kind | Identifier field | Notes |
+|------|------------------|-------|
+| `Dash0AwsLogGroupInstrumentationPolicy` | `metadata.labels["dash0.com/id"]` (the AWS integration's id) | Organization-level. Does not follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): each AWS integration has at most one log-group policy, so the integration id is required. The read cannot tell an unknown integration from one without a policy, so a dry run or diff shows it as a create, and the write fails. `apply` creates or replaces the whole policy (PUT), and recreates a deleted one. The write is fenced by the revision the CLI read, so a policy changed since then fails instead of being overwritten. The first policy of an integration sends `dash0.com/origin`, or the origin inferred from the integration id; later writes do not. A document whose `dash0.com/origin` differs from the stored one fails, as for the other kinds |
 
 ### `aws-log-group-policies get` (experimental)
 
@@ -65,7 +57,7 @@ dash0 -X aws-log-group-policies get 27755ed0-0009-422d-8c11-19c6dd72df98 -o yaml
 Create or replace the log-group instrumentation policy of an AWS integration with the policy in a YAML or JSON file, and recreate a deleted one.
 There is no `create`: `update` creates the policy when the integration has none.
 If the integration id argument is omitted, it is taken from the document's `dash0.com/id` label; when both are given, they must match.
-The document is validated before any API call, as described for [`apply`](#apply).
+The document is validated before any API call, as described for `apply` (see `dash0 skill show apply`).
 The file replaces the stored policy, including a change made in the UI since the export; a `dash0.com/version` in the file is ignored.
 The write expects the revision the CLI read just before it, so a policy that changes in between fails with an error that asks you to re-run the command.
 An unknown integration fails with the AWS integration not found; `--dry-run` cannot detect it and shows the policy as created.

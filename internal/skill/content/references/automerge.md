@@ -2,6 +2,22 @@
 
 # automerge
 
+### Quick reference
+
+| Asset type | Command | Notes |
+|------------|---------|-------|
+| AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. `apply` accepts `DarkplaneRepositorySettings` documents, and `apply --since` resets the settings of a removed document to the defaults |
+
+The `get` and `update` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
+
+### Identifier
+
+`update` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
+
+| Kind | Identifier field | Notes |
+|------|------------------|-------|
+| `DarkplaneRepositorySettings` | `metadata.labels["dash0.com/id"]` (the repository id), then `metadata.name` (the `owner/repo` slug) | Organization-level AutoMerge settings of a repository. Does not follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): every repository AutoMerge observes has exactly one settings document and no origin, so an unknown repository fails. `apply` always replaces the whole spec (PUT) |
+
 ### `automerge settings get` (experimental)
 
 Show the AutoMerge settings of a repository: the bot mode, the trigger, the scoring criteria and their thresholds, the path rules, and the reviewer.
@@ -61,7 +77,7 @@ To stop protecting a path, remove it from both the rule and `spec.protectedPaths
 A file without `spec.pathRules` is rejected when the repository has `protected` rules, since the update would remove them; set `pathRules: []` to remove every path rule on purpose.
 
 The output is a unified diff of the spec before and after.
-[`apply`](#apply) accepts the same file, so the settings can live in git next to other assets.
+`apply` (see `dash0 skill show apply`) accepts the same file, so the settings can live in git next to other assets.
 
 ```bash
 dash0 -X automerge settings update [owner/repo | repository-id] -f <file> [--dry-run]
