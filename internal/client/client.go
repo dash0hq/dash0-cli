@@ -126,9 +126,8 @@ func ResolveOtlpCredentials(ctx context.Context, otlpUrl, authToken string) (str
 		finalAuthToken = authToken
 	}
 
-	if err := checkOAuthEmpty(ctx, cfg, finalAuthToken); err != nil {
-		return "", "", err
-	}
+	// The OTLP check comes first: OTLP ingestion needs a static token, so
+	// the `dash0 login` hint of checkOAuthEmpty would not help here.
 	if err := checkOAuthOnOtlp(ctx, cfg, finalAuthToken); err != nil {
 		return "", "", err
 	}
@@ -188,10 +187,8 @@ func validateMaxRetries(n int, source string) (int, error) {
 
 // translateConfigError rewrites a profile-resolution error so that OAuth
 // refresh failures point users at the right next step instead of leaking
-// a wrapped SDK error. In agent mode the next step is NOT `dash0 login`
-// (login refuses to run without a TTY) — agents are routed to the
-// DASH0_AUTH_TOKEN / `--oauth=false` escape hatches mirroring
-// checkOAuthEmpty.
+// a wrapped SDK error. In agent mode the hint tells the agent to hand
+// `dash0 login` to the user, mirroring checkOAuthEmpty.
 func translateConfigError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -201,9 +198,8 @@ func translateConfigError(ctx context.Context, err error) error {
 		displayName := selector.Name
 		if agentmode.Enabled {
 			return fmt.Errorf(
-				"your Dash0 session has expired or was revoked, and `dash0 login` cannot run in agent mode.\nHint: Set DASH0_AUTH_TOKEN to a static `auth_*` token, or convert %s to a static profile with `dash0 config profiles update %s --oauth=false --auth-token auth_<...> --force`.",
-				config.ProfileDisplayName(displayName),
-				profileNameForUpdate(ctx, displayName),
+				"your Dash0 session has expired or was revoked.\nHint: %s",
+				config.AgentLoginHint(config.ProfileFlagFragment(displayName)),
 			)
 		}
 		return fmt.Errorf("your Dash0 session has expired or was revoked.\nHint: Run `dash0 login%s` to re-authenticate.", config.ProfileFlagFragment(displayName))
@@ -312,17 +308,13 @@ func checkOAuthEmpty(ctx context.Context, cfg *profiles.ResolvedConfiguration, r
 	// implicitly active, `dash0 login --profile X` when explicit.
 	displayName := selector.Name
 
-	// `dash0 login` refuses to run in agent mode (no browser handoff), so
-	// pointing an agent at it is a dead end. Route agents to the escape
-	// hatches documented in docs/commands.md — DASH0_AUTH_TOKEN, or
-	// `profiles update <name> --oauth=false --auth-token … --force`.
-	// `profiles update` takes the profile name as a POSITIONAL arg, not
-	// via `--profile`, so splice the bare name (resolved when implicit).
+	// An agent cannot complete the browser login itself, so the agent-mode
+	// hint tells it to hand `dash0 login` to the user.
 	if agentmode.Enabled {
 		return fmt.Errorf(
-			"%s is OAuth-typed but not authenticated, and `dash0 login` cannot run in agent mode.\nHint: Set DASH0_AUTH_TOKEN to a static `auth_*` token, or convert the profile with `dash0 config profiles update %s --oauth=false --auth-token auth_<...> --force`.",
+			"%s is OAuth-typed but not authenticated.\nHint: %s",
 			config.ProfileDisplayName(displayName),
-			profileNameForUpdate(ctx, displayName),
+			config.AgentLoginHint(config.ProfileFlagFragment(displayName)),
 		)
 	}
 	return fmt.Errorf(
@@ -362,18 +354,15 @@ func checkOAuthOnOtlp(ctx context.Context, cfg *profiles.ResolvedConfiguration, 
 	selector := config.ProfileSelectorFromContext(ctx)
 	displayName := selector.Name
 
-	// OTLP-bound commands are routinely run from CI / agent contexts, so
-	// surface the static-token fallback (env var or `--auth-token`)
-	// front-and-center in both modes; the agent-mode branch additionally
-	// names the per-profile conversion command since `dash0 login` is
-	// off-limits there.
+	// A login does not help here, so both modes name the static-token
+	// fallback. The agent-mode hint keeps the token out of the conversation
+	// and the command line, as config.AgentLoginHint does.
 	if agentmode.Enabled {
 		return fmt.Errorf(
 			"OTLP ingestion does not accept OAuth access tokens; %s is OAuth-typed.\n"+
-				"Hint: Set DASH0_AUTH_TOKEN to a static `auth_*` token for this invocation, "+
-				"or convert the profile with `dash0 config profiles update %s --oauth=false --auth-token auth_<...> --force`.",
+				"Hint: Ask the user to set DASH0_AUTH_TOKEN to a static `auth_*` token in the environment the agent runs in; "+
+				"do not ask for the token in the conversation or pass it on the command line.",
 			config.ProfileDisplayName(displayName),
-			profileNameForUpdate(ctx, displayName),
 		)
 	}
 	return fmt.Errorf(

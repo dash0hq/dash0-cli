@@ -1,0 +1,29 @@
+# Use this changelog template to create an entry for release notes.
+
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: enhancement
+
+# The name of the component, or a single word describing the area of concern, (e.g. dashboards, logs)
+component: login, logout
+
+# A brief description of the change. Surround your text with quotes ("") if it needs to start with a backtick (`).
+note: "Log in from an AI coding agent session: `dash0 login` runs without a terminal, so in Claude Code you can type `! dash0 login` when the agent asks, instead of handing it a static token"
+
+# Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
+issues: [476]
+
+# (Optional) One or more lines of additional information to render under the main entry.
+# These lines will be padded with 2 spaces and then inserted directly into the document.
+# Use pipe (|) for multiline entry.
+subtext: |
+  When a profile is not logged in or its session expired, agent-mode errors now tell the agent to ask you to run `dash0 login`, and never to ask for a token in the conversation.
+  Creating a profile, or converting a static one to OAuth, needs `--force` where no prompt can be answered; in CI, `dash0 login` still fails at once.
+  Declining the login in the browser leaves the profile as it was, and the error says so instead of showing `access_denied`.
+  Commands run against an active OAuth profile that is not logged in now say so, instead of failing with "auth token is required".
+  In agent mode, `dash0 logout` asks for `--force` only when it would revoke a refresh token.
+
+# Optional: The change can be listed in multiple changelogs.
+# e.g. '[user]' or '[user, api]'
+# Include 'user' if the change is relevant to end users.
+# Default: '[user]'
+change_logs: [user]

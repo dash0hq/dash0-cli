@@ -130,7 +130,7 @@ var topics = []topicSpec{
 	{name: "debuginfo", sections: []string{"debuginfo upload"}},
 	{name: "diff", sections: []string{"diff"}},
 	{name: "failed-checks", sections: []string{"failed-checks query"}},
-	{name: "login", sections: []string{"login", "logout"}},
+	{name: "login", sections: []string{"profile auth states", "login", "logout"}},
 	{name: "logs", sections: []string{"logs query", "logs send"}},
 	{name: "members", sections: []string{"members list", "members invite", "members remove"}},
 	{name: "metrics", sections: []string{"metrics instant"}},

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cli/browser"
@@ -28,6 +30,11 @@ type loginOptions struct {
 	ProfileName string
 	Port        int
 	Timeout     time.Duration
+	// Force confirms creating or converting the profile without a prompt.
+	Force bool
+	// ConfigDir is the --config-dir the user passed, if any. It is only
+	// repeated in the hints that ask the user to re-run `dash0 login`.
+	ConfigDir string
 	// TimeoutExplicit reports whether the user passed --timeout on the
 	// command line. If they did, runLogin treats it as a hard deadline for
 	// the full flow (callback + token exchange). If not, the default
@@ -47,10 +54,33 @@ type loginBudget struct {
 	Explicit bool
 }
 
-// isTerminal reports whether stdout is attached to a TTY. Override in tests
-// to drive the non-interactive guardrail.
-var isTerminal = func() bool {
-	return term.IsTerminal(int(os.Stdout.Fd()))
+// canPrompt reports whether login can ask the user to confirm creating or
+// converting a profile: agent mode is off and stdin is a terminal. A shell
+// escape from an AI coding agent (`! dash0 login` in Claude Code) has neither,
+// and needs --force for those transitions. Override in tests.
+var canPrompt = func() bool {
+	return !agentmode.Enabled && stdinIsTerminal()
+}
+
+// stdinIsTerminal reports whether stdin is a terminal. Override in tests.
+var stdinIsTerminal = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+// inCI reports whether login runs in a CI system, where nobody completes the
+// browser login and the command would only wait for its timeout. CI systems
+// set CI=true (GitHub Actions, GitLab CI, CircleCI, Buildkite, and others).
+// A terminal on stdin means a person is there, so a developer whose shell or
+// devcontainer exports CI can still log in. Override in tests.
+var inCI = func() bool {
+	return ciEnvSet() && !stdinIsTerminal()
+}
+
+// ciEnvSet reports whether the CI environment variable is set to a value
+// other than "false" or "0".
+func ciEnvSet() bool {
+	v := strings.ToLower(os.Getenv("CI"))
+	return v != "" && v != "false" && v != "0"
 }
 
 // browserOpenForTest is an indirection so integration tests can capture the
@@ -86,8 +116,8 @@ type loginTarget struct {
 }
 
 // subjectPhrase returns the noun phrase used in prompts/messages to refer
-// to the target profile — "the active profile 'X'" when implicit,
-// "profile 'X'" when explicit.
+// to the target profile — `the active profile "X"` when implicit,
+// `profile "X"` when explicit.
 func (t *loginTarget) subjectPhrase() string {
 	return subjectPhraseFor(t.Name, t.PassedExplicit)
 }
@@ -99,9 +129,9 @@ func (t *loginTarget) subjectPhrase() string {
 // quote characters, different "the active" wording).
 func subjectPhraseFor(name string, passedExplicit bool) string {
 	if passedExplicit {
-		return fmt.Sprintf("profile '%s'", name)
+		return fmt.Sprintf("profile %q", name)
 	}
-	return fmt.Sprintf("the active profile '%s'", name)
+	return fmt.Sprintf("the active profile %q", name)
 }
 
 // runLogin performs the full OAuth 2.0 + PKCE authorization-code flow on top
@@ -112,8 +142,11 @@ func subjectPhraseFor(name string, passedExplicit bool) string {
 // The function is intentionally an orchestrator: each phase is its own
 // helper so the top-to-bottom flow stays scannable.
 func runLogin(ctx context.Context, opts loginOptions) error {
-	if agentmode.Enabled || !isTerminal() {
-		return errors.New(nonInteractiveErrorMessage())
+	// Login needs no terminal: the user logs in in the browser, so it also
+	// runs from a shell escape in an AI coding agent. Only CI without a
+	// terminal is refused, where nobody would complete the login.
+	if inCI() {
+		return errors.New(ciErrorMessage())
 	}
 
 	target, err := resolveLoginTarget(opts)
@@ -121,7 +154,7 @@ func runLogin(ctx context.Context, opts loginOptions) error {
 		return err
 	}
 
-	if err := promptForDestructiveTransition(ctx, target); err != nil {
+	if err := promptForDestructiveTransition(ctx, target, opts); err != nil {
 		return err
 	}
 
@@ -154,6 +187,10 @@ func runLogin(ctx context.Context, opts loginOptions) error {
 
 	authz, listener, err := obtainAuthorizationCode(ctx, budget, opts.Port, target, oauthClient)
 	if err != nil {
+		var denied *accessDeniedError
+		if errors.As(err, &denied) {
+			return errors.New(deniedErrorMessage(opts, denied.Description))
+		}
 		return err
 	}
 	defer listener.Close()
@@ -209,26 +246,48 @@ func resolveLoginTarget(opts loginOptions) (*loginTarget, error) {
 }
 
 // promptForDestructiveTransition asks the user before running OAuth login
-// against a profile state that would discard or transform existing
-// credentials. Returns nil immediately for already-OAuth profiles
-// (OAuth-empty / OAuth-active), an error for "aborted by user", or any
-// error propagated from the confirmation prompt.
-func promptForDestructiveTransition(ctx context.Context, target *loginTarget) error {
-	var prompt string
+// against a profile that it would create, or whose static token it would
+// discard. Returns nil immediately for already-OAuth profiles (OAuth-empty /
+// OAuth-active) and for profiles without any token, an error for "aborted by
+// user", or any error propagated from the confirmation prompt.
+func promptForDestructiveTransition(ctx context.Context, target *loginTarget, opts loginOptions) error {
+	var situation, question string
 	switch target.State {
 	case profileStateMissing:
-		prompt = fmt.Sprintf("Profile %q does not exist. Create it as an OAuth profile and log in? [y/N]: ", target.Name)
-	case profileStateNoAuth:
-		prompt = fmt.Sprintf("%s has no auth token configured. Mark it as OAuth and log in? [y/N]: ", target.subjectPhrase())
+		situation = fmt.Sprintf("profile %q does not exist", target.Name)
+		question = "Create it as an OAuth profile and log in?"
 	case profileStateStatic:
-		prompt = fmt.Sprintf(
-			"%s uses a static auth token. Convert it to an OAuth profile (the existing auth token will be discarded)? [y/N]: ",
-			target.subjectPhrase(),
-		)
+		situation = fmt.Sprintf("%s uses a static auth token", target.subjectPhrase())
+		question = "Convert it to an OAuth profile (the existing auth token will be discarded)?"
 	case profileStateOAuthEmpty, profileStateOAuthActive:
 		return nil // No prompt: the profile is already opted into OAuth.
+	case profileStateNoAuth:
+		// No prompt: the profile holds no token to discard, and running
+		// `dash0 login` against it already says the user wants OAuth.
+		return nil
 	}
 
+	if opts.Force {
+		return nil
+	}
+	// Without a prompt, consent must come from the command line. Agent mode
+	// must not auto-confirm here: converting a static profile discards its
+	// token.
+	if !canPrompt() {
+		hint := fmt.Sprintf("Re-run with `%s` to confirm.", rerunCommand(opts, "--force"))
+		if target.State == profileStateStatic {
+			hint = fmt.Sprintf(
+				"Re-run with `%s` to convert it to an OAuth profile; this discards its static auth token.",
+				rerunCommand(opts, "--force"),
+			)
+			if agentmode.Enabled {
+				hint += " Ask the user before you do."
+			}
+		}
+		return fmt.Errorf("%s, and dash0 login cannot ask for confirmation here\nHint: %s", situation, hint)
+	}
+
+	prompt := fmt.Sprintf("%s. %s [y/N]: ", capitalizeFirst(situation), question)
 	ok, err := confirmation.ConfirmDestructiveOperation(ctx, prompt, false)
 	if err != nil {
 		return err
@@ -389,6 +448,12 @@ func validateCallbackResult(result callbackResult, stateParam string) error {
 			// control bytes — surface a generic message rather than a
 			// confusing empty-code formatting.
 			errCode = "(authorization-server error code contained only control characters)"
+		}
+		if errCode == "access_denied" {
+			// access_denied covers both the user declining on the consent
+			// page and the authorization server refusing the request, so
+			// keep the description: it is the only place that tells which.
+			return &accessDeniedError{Description: errDesc}
 		}
 		if errDesc != "" {
 			return fmt.Errorf("authorization server returned an error: %s: %s", errCode, errDesc)
@@ -774,13 +839,82 @@ func persistProfile(name, apiURL, accessToken, refreshToken, clientID string, ex
 	})
 }
 
-// nonInteractiveErrorMessage is the error shown when login is invoked in
-// agent mode or without a TTY.
-func nonInteractiveErrorMessage() string {
-	return "dash0 login requires an interactive terminal and cannot run in agent mode or non-TTY environments\n" +
-		"Hint: Use a static auth token instead:\n" +
-		"  dash0 config profiles create <name> --api-url <url> --auth-token <auth_...>\n" +
-		"or set DASH0_AUTH_TOKEN in the environment."
+// accessDeniedError reports an `access_denied` callback from the
+// authorization server, with its sanitized error_description, if any.
+// runLogin turns it into deniedErrorMessage, which needs the login options.
+type accessDeniedError struct {
+	Description string
+}
+
+func (e *accessDeniedError) Error() string {
+	return deniedErrorMessage(loginOptions{}, e.Description)
+}
+
+// deniedErrorMessage is the error for a login that ended with
+// `access_denied`: the user declined on the consent page, or the
+// authorization server refused the request, in which case its description
+// says why. The profile is only written after a successful token exchange,
+// so nothing changed. An agent is told not to retry, because the user just
+// said no, or retrying cannot help.
+func deniedErrorMessage(opts loginOptions, description string) string {
+	msg := "the login was declined in the browser; nothing was changed\n"
+	if description != "" {
+		msg = fmt.Sprintf("the login was not authorized: %s; nothing was changed\n", description)
+	}
+	if agentmode.Enabled {
+		return msg + "Hint: The login was declined or refused in the browser. Do not run `dash0 login` again unless the user asks for it."
+	}
+	return msg + fmt.Sprintf("Hint: Run `%s` again to log in.", rerunCommand(opts))
+}
+
+func ciErrorMessage() string {
+	return "dash0 login cannot run in CI, because nobody can complete the login in a browser\n" +
+		"Hint: Set DASH0_AUTH_TOKEN to a static auth token, or pass --auth-token-file <path>."
+}
+
+// rerunCommand rebuilds the `dash0 login` invocation from the options the
+// user passed, followed by extra, for hints that ask them to re-run it.
+// Values are shell-quoted, so the hint can be copied as is.
+func rerunCommand(opts loginOptions, extra ...string) string {
+	parts := []string{"dash0"}
+	if opts.ConfigDir != "" {
+		parts = append(parts, "--config-dir", shellQuote(opts.ConfigDir))
+	}
+	parts = append(parts, "login")
+	if opts.ProfileName != "" {
+		parts = append(parts, "--profile", shellQuote(opts.ProfileName))
+	}
+	if opts.APIURL != "" {
+		parts = append(parts, "--api-url", shellQuote(opts.APIURL))
+	}
+	if opts.Port != 0 {
+		parts = append(parts, "--port", strconv.Itoa(opts.Port))
+	}
+	if opts.TimeoutExplicit {
+		parts = append(parts, "--timeout", opts.Timeout.String())
+	}
+	parts = append(parts, extra...)
+	return strings.Join(parts, " ")
+}
+
+// shellQuote returns s unchanged when a POSIX shell reads it as one word
+// with no expansion, and single-quoted otherwise.
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("-_./:@%+=,", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// capitalizeFirst upper-cases the first byte of an ASCII sentence.
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // friendlyDuration rounds a duration to whole seconds and returns its

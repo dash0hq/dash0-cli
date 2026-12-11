@@ -266,8 +266,25 @@ func skillHintSuppressed() bool {
 // This approach avoids the need to predict which command will run — something
 // that cobra's Traverse cannot reliably do when persistent flags like -X
 // precede the subcommand name.
-func loadConfig() *profiles.ResolvedConfiguration {
+//
+// An active OAuth profile that is not logged in fails resolution, because it
+// has no auth token. It is still loaded, the way `--profile` loads it, so the
+// client reports that the profile is not logged in instead of a generic
+// "auth token is required".
+func loadConfig(ctx context.Context) *profiles.ResolvedConfiguration {
 	cfg, err := profiles.ResolveConfiguration("", "")
+	if err == nil {
+		return cfg
+	}
+	store, err := profiles.NewStore()
+	if err != nil {
+		return nil
+	}
+	active, err := store.GetActiveProfile()
+	if err != nil || active == nil || active.Configuration.OAuth == nil {
+		return nil
+	}
+	cfg, err = store.GetConfigurationForProfile(ctx, active.Name)
 	if err != nil {
 		return nil
 	}
@@ -408,7 +425,7 @@ func main() {
 		}
 		ctx = profiles.WithConfiguration(ctx, cfg)
 	} else if !selector.IsSet() {
-		if cfg := loadConfig(); cfg != nil {
+		if cfg := loadConfig(ctx); cfg != nil {
 			// Always attempt to load configuration. Commands that don't need it
 			// (help, version, config) simply ignore it. Commands that do need it
 			// will fail with a clear error if the required values are missing.

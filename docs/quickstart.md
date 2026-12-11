@@ -17,7 +17,8 @@ If the `default` profile does not exist yet, the command prompts to create it an
 It then opens your browser, walks through OAuth 2.0 with PKCE, and saves the access token to that profile.
 Once you have one profile, subsequent `dash0 login` calls without `--profile` refresh the active profile.
 
-If you cannot use an interactive login (for example in a CI runner or an AI agent session), set `DASH0_AUTH_TOKEN` to a static `auth_*` token instead — see the [`login` reference](commands.md#login) for the full authentication story.
+When an AI coding agent works in your session and needs you to log in, it asks you to run `dash0 login`; in Claude Code, type `! dash0 login` in the prompt.
+Where nobody can complete a browser login, for example in a CI runner, set `DASH0_AUTH_TOKEN` to a static `auth_*` token instead — see the [`login` reference](commands.md#login) for the full authentication story.
 
 ## 2. Confirm the active profile
 

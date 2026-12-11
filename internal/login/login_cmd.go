@@ -17,6 +17,7 @@ func NewLoginCmd() *cobra.Command {
 		profileName string
 		port        int
 		timeout     time.Duration
+		force       bool
 	)
 
 	cmd := &cobra.Command{
@@ -29,9 +30,14 @@ resulting access and refresh tokens into a profile. Subsequent commands use
 that profile transparently; access tokens are refreshed automatically before
 they expire.
 
-This command requires an interactive terminal and cannot be used in CI or
-in agent mode — set DASH0_AUTH_TOKEN to a static auth token in those
-environments instead.`,
+The login completes in the browser, so the command also runs without a
+terminal, for example when an AI coding agent hands it to you: in Claude
+Code, type ` + "`! dash0 login`" + ` in the prompt. Creating a profile, or
+converting a static-token profile to OAuth, asks for confirmation; where
+nobody can answer the prompt, pass --force instead.
+
+In CI, nobody can complete the browser login, so the command fails there.
+Set DASH0_AUTH_TOKEN to a static auth token instead.`,
 		Example: `  # Log in against the API URL of the active profile
   dash0 login
 
@@ -39,16 +45,25 @@ environments instead.`,
   dash0 login --api-url https://api.eu-west-1.aws.dash0.com
 
   # Save the resulting tokens under a named profile
-  dash0 login --profile staging --api-url https://api.us-west-2.aws.dash0.com`,
+  dash0 login --profile staging --api-url https://api.us-west-2.aws.dash0.com
+
+  # Create a profile without a confirmation prompt, e.g. from an AI coding agent
+  dash0 login --profile staging --api-url https://api.us-west-2.aws.dash0.com --force`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var configDir string
+			if f := cmd.Flag("config-dir"); f != nil && f.Changed {
+				configDir = f.Value.String()
+			}
 			return runLogin(cmd.Context(), loginOptions{
+				ConfigDir:       configDir,
 				APIURL:          apiURL,
 				ProfileName:     profileName,
 				Port:            port,
 				Timeout:         timeout,
 				TimeoutExplicit: cmd.Flags().Changed("timeout"),
+				Force:           force,
 			})
 		},
 	}
@@ -57,6 +72,7 @@ environments instead.`,
 	cmd.Flags().StringVar(&profileName, "profile", "", "Profile name to save the resulting tokens under (default: the active profile, or \"default\" if no profile exists)")
 	cmd.Flags().IntVar(&port, "port", 0, "Local TCP port to use for the OAuth callback listener (default: an OS-assigned ephemeral port)")
 	cmd.Flags().DurationVar(&timeout, "timeout", DefaultCallbackTimeout, "How long to wait for the browser callback before aborting")
+	cmd.Flags().BoolVar(&force, "force", false, "Create the profile, or convert a static-token profile to OAuth, without a confirmation prompt")
 
 	return cmd
 }
