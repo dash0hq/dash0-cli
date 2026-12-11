@@ -59,13 +59,26 @@ type loginBudget struct {
 // escape from an AI coding agent (`! dash0 login` in Claude Code) has neither,
 // and needs --force for those transitions. Override in tests.
 var canPrompt = func() bool {
-	return !agentmode.Enabled && term.IsTerminal(int(os.Stdin.Fd()))
+	return !agentmode.Enabled && stdinIsTerminal()
+}
+
+// stdinIsTerminal reports whether stdin is a terminal. Override in tests.
+var stdinIsTerminal = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 // inCI reports whether login runs in a CI system, where nobody completes the
 // browser login and the command would only wait for its timeout. CI systems
 // set CI=true (GitHub Actions, GitLab CI, CircleCI, Buildkite, and others).
+// A terminal on stdin means a person is there, so a developer whose shell or
+// devcontainer exports CI can still log in. Override in tests.
 var inCI = func() bool {
+	return ciEnvSet() && !stdinIsTerminal()
+}
+
+// ciEnvSet reports whether the CI environment variable is set to a value
+// other than "false" or "0".
+func ciEnvSet() bool {
 	v := strings.ToLower(os.Getenv("CI"))
 	return v != "" && v != "false" && v != "0"
 }
@@ -130,8 +143,8 @@ func subjectPhraseFor(name string, passedExplicit bool) string {
 // helper so the top-to-bottom flow stays scannable.
 func runLogin(ctx context.Context, opts loginOptions) error {
 	// Login needs no terminal: the user logs in in the browser, so it also
-	// runs from a shell escape in an AI coding agent. Only CI is refused,
-	// where nobody would complete the login.
+	// runs from a shell escape in an AI coding agent. Only CI without a
+	// terminal is refused, where nobody would complete the login.
 	if inCI() {
 		return errors.New(ciErrorMessage())
 	}

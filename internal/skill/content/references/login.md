@@ -54,7 +54,8 @@ When Dash0 refuses the login, the error is `the login was not authorized: <reaso
 The profile keeps its earlier tokens, if it had any.
 In agent mode, the hint tells the agent not to run `dash0 login` again unless the user asks for it.
 
-In CI, where the `CI` environment variable is set, nobody can complete the browser login, so the command fails at once and points at `DASH0_AUTH_TOKEN` and `--auth-token-file`.
+In CI, where the `CI` environment variable is set and stdin is not a terminal, nobody can complete the browser login, so the command fails at once and points at `DASH0_AUTH_TOKEN` and `--auth-token-file`.
+In a terminal, `dash0 login` runs even when `CI` is set, for example by a devcontainer.
 
 Log in to the active profile:
 
