@@ -2,29 +2,41 @@
 
 # check-rules
 
-### Asset type quick reference
+### Quick reference
 
 | Asset type | Command | Notes |
 |------------|---------|-------|
-| Dashboards | `dash0 dashboards <subcommand>` | `create` also accepts PersesDashboard CRD files, and the same dashboard document with `kind: EphemeralDashboard` and a `spec.ttl`. Also has the experimental `preview`; see [Ephemeral dashboards](#ephemeral-dashboards-experimental) |
 | Check rules | `dash0 check-rules <subcommand>` | `create` also accepts PrometheusRule CRD files |
-| Synthetic checks | `dash0 synthetic-checks <subcommand>` | |
-| SLOs | `dash0 slos <subcommand>` | Dataset-scoped; documents use `apiVersion: openslo.com/v1`, `kind: SLO` — a supported subset of OpenSLO v1 with a domain-qualified `apiVersion`, not upstream-identical |
-| Evals | `dash0 --experimental evals <subcommand>` | Experimental. Dataset-scoped generative AI evaluations; `kind: Dash0GenerativeAiEvaluation`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). See [Eval documents](#eval-documents-experimental) |
-| Views | `dash0 views <subcommand>` | |
-| Recording rules | `dash0 recording-rules <subcommand>` | Uses PrometheusRule CRD format |
-| Notification channels | `dash0 notification-channels <subcommand>` | Organization-level (no `--dataset`) |
-| Spam filters | `dash0 spam-filters <subcommand>` | Dataset-scoped; `create`/`update` accept v1alpha1 (`spec.contexts`) and v1alpha2 (`spec.context`). The `dash0.com/enabled` annotation turns a filter off; see [Spam filters](#spam-filters) |
-| Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
-| Signal-to-metrics rules | `dash0 signal-to-metrics-rules <subcommand>` (alias `s2m`) | Dataset-scoped. `kind: Dash0SignalToMetrics`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Also has `test`, which counts the signals a rule matches without creating it; see [Signal-to-metrics rules](#signal-to-metrics-rules) |
-| Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
-| Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
-| Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
-| AutoMerge settings | `dash0 --experimental automerge settings <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get` and `update`: each repository AutoMerge observes has exactly one settings document, addressed by its `owner/repo` slug or id, so there is no `list`, `create`, or `delete`. `apply` accepts `DarkplaneRepositorySettings` documents, and `apply --since` resets the settings of a removed document to the defaults |
-| AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
-| AWS log-group policies | `dash0 --experimental aws-log-group-policies <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has at most one policy, addressed by the integration id. `update` creates or replaces it. `delete` keeps forwarding the matched log groups unless `--remove-forwarding` is given |
-| Agent0 skills | `dash0 --experimental agent0 skills <subcommand>` | Organization-level (no `--dataset`). Experimental. `kind: Dash0Skill`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule), and the skill name comes from the `SKILL.md` frontmatter |
-| Teams | `dash0 --experimental teams <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` accepts `-f <file>` for a declarative `TeamDefinitionV1Alpha1` document, or a positional `<name>` for the imperative form. `spec.members` and `--member` accept either an email address or an internal member id; the server resolves emails. |
+
+The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+
+### Identifier
+
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` deletes by it.
+
+| Kind | Identifier field | Notes |
+|------|------------------|-------|
+| `CheckRule` | top-level `id`, then `labels["dash0.com/origin"]` | Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`). A check rule keeps its labels at the top level, not under `metadata`. These labels are the labels of its alerts, so the CLI reads the origin from them but never sends it there. A document whose `id` and `dash0.com/origin` differ fails validation. An `id` that is not found creates the check rule at that id |
+| `PrometheusRule` (alerting rules) | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`) per alert. For a single-alert CRD, the labels are the alert's id and origin directly. For a CRD with two or more alerting rules, each alert derives its own id and origin from them (the label plus a slug of the alert's own composed name), see [Multi-alert PrometheusRule CRDs](#multi-alert-prometheusrule-crds). An alert whose id is not found is created at that id, and an alert whose id and origin differ fails validation |
+
+#### Multi-alert PrometheusRule CRDs
+
+A `PrometheusRule` CRD's `dash0.com/id` label is the CRD's own identifier, not one specific alert's.
+For a single alerting rule, that label unambiguously names its one check rule, so it's used verbatim.
+For two or more alerting rules, each one instead gets its own identifier: the CRD's label, plus `--`, plus a slug of that alert's own composed name (`<group name> - <alert name>`, lowercased, with every run of non-alphanumeric characters collapsed to a single hyphen).
+For example, a CRD labeled `dash0.com/id: app-rules` with alerts `HighErrorRate` and `DiskFull` in a group named `test-group` reads check rules `app-rules--test-group-higherrorrate` and `app-rules--test-group-diskfull`.
+A `dash0.com/origin` label is derived per alert the same way.
+Each alert follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): it updates the check rule at its id when that exists, and creates it at that id when it does not.
+Without `dash0.com/origin`, each alert's inferred origin hashes the CRD's `metadata.name` and the alert's composed name, so it stays the same when the CRD gains or loses alerts.
+
+This derivation exists because upsert is PUT (create-or-*replace*), and the CRD-level label is the only identifier a multi-alert CRD has to work with — reusing it verbatim for every alert would upsert them all to the exact same check rule, so only the last alert applied in document order would end up with a real check rule at all, silently losing every other one.
+The derived id is stable across repeated applies of unchanged content (neither the CRD's label nor an unrenamed alert's composed name changes) and across reordering the CRD's rules (it depends on the alert's name, not its position), so upsert idempotency holds the same way it does for a single-alert CRD.
+Renaming an alert changes its derived id, the same way `--since` already treats a renamed alert as a delete-and-recreate (see `apply --since` (see `dash0 skill show apply`)'s PrometheusRule CRD handling) — there is no separate, more stable identity for one alert within a CRD to fall back to.
+
+> [!NOTE]
+> If a multi-alert CRD with a `dash0.com/id` label was applied before this derivation existed, its literal `dash0.com/id` held whichever alert last applied under the old, colliding behavior.
+> Re-applying that CRD now creates a fresh check rule per alert at each alert's own derived id, and leaves the old check rule at the literal `dash0.com/id` untouched — it becomes an orphaned duplicate.
+> Delete it by hand (`dash0 check-rules delete <dash0.com/id>`) once the new per-alert check rules look correct.
 
 ### PrometheusRule annotation merge
 
