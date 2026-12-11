@@ -24,23 +24,6 @@ type logoutOptions struct {
 // `dash0 config profiles delete` for that). Refuses if there is no profile
 // to act on.
 func runLogout(ctx context.Context, opts logoutOptions) error {
-	// Agent mode normally treats ConfirmDestructiveOperation as auto-confirm
-	// (documented "agent mode == --force" for asset deletes). Logout is a
-	// special case: it irreversibly revokes a refresh token server-side
-	// and rips the active session out from under the user, mirroring what
-	// `dash0 login` exists to set up. To keep agent-driven invocations from
-	// silently destroying sessions just because an AI-agent env var
-	// (CLAUDE_CODE, CURSOR_AGENT, etc.) is set, require an explicit --force
-	// when running under agent mode. This mirrors `dash0 login`'s blanket
-	// refusal to run in agent mode at all: both directions of the OAuth
-	// session transition now require deliberate user intent.
-	if err := confirmation.RequireForceInAgentMode(opts.Force, "dash0 logout", fmt.Sprintf(
-		"re-run with `dash0 logout%s --force` to confirm revocation of the OAuth refresh token.",
-		config.ProfileFlagFragment(opts.ProfileName),
-	)); err != nil {
-		return err
-	}
-
 	store, err := profiles.NewStore()
 	if err != nil {
 		return fmt.Errorf("failed to open profile store: %w", err)
@@ -115,6 +98,23 @@ func runLogout(ctx context.Context, opts logoutOptions) error {
 			fmt.Println("Note: cleared a stale access token from the profile (no corresponding refresh token was present, so no server-side revocation was attempted).")
 		}
 		return nil
+	}
+
+	// Agent mode normally treats ConfirmDestructiveOperation as auto-confirm
+	// (documented "agent mode == --force" for asset deletes). Logout is a
+	// special case: it irreversibly revokes a refresh token server-side
+	// and rips the active session out from under the user, mirroring what
+	// `dash0 login` exists to set up. To keep agent-driven invocations from
+	// silently destroying sessions just because an AI-agent env var
+	// (CLAUDE_CODE, CURSOR_AGENT, etc.) is set, require an explicit --force
+	// when running under agent mode. The check runs only here, once there is
+	// a refresh token to revoke: a static profile fails, and a logged-out
+	// profile succeeds, without asking for a --force that changes nothing.
+	if err := confirmation.RequireForceInAgentMode(opts.Force, "dash0 logout", fmt.Sprintf(
+		"re-run with `dash0 logout%s --force` to confirm revocation of the OAuth refresh token.",
+		config.ProfileFlagFragment(opts.ProfileName),
+	)); err != nil {
+		return err
 	}
 
 	prompt := fmt.Sprintf("Log out of %s (revoking its OAuth refresh token)? [y/N]: ", subjectPhraseFor(name, passedExplicit))

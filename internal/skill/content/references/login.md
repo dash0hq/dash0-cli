@@ -2,13 +2,30 @@
 
 # login
 
+### Profile auth states
+
+A profile is in exactly one of three auth states:
+
+| State | `Auth Token:` in `config show` | How to get there |
+|-------|--------------------------------|------------------|
+| **Static** | masked `...auth_*` | `dash0 config profiles create <name> --auth-token auth_<...>` |
+| **OAuth-empty** | `(OAuth, not logged in)` | `dash0 config profiles create <name> --oauth`, `dash0 config profiles update <name> --oauth`, or `dash0 logout` from OAuth-active |
+| **OAuth-active** | masked `...dash0_at_*` with `(OAuth, expires in …)` | `dash0 login` on any profile; converting a static profile or creating a missing one asks for confirmation, or `--force` |
+
+OAuth-empty profiles cannot serve API calls — running a CLI command against one prints `the active profile is OAuth-typed but not authenticated. Hint: Run \`dash0 login\` to log in.` (or `profile "<name>" is OAuth-typed but not authenticated.` when `--profile` was passed).
+
+In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`), the hint tells the agent to ask the user to run `dash0 login`, because the login needs the user in the browser.
+In Claude Code, the hint asks the user to type `! dash0 login` in the prompt, which runs the command in the agent's session.
+The hint names a static `auth_*` token in `DASH0_AUTH_TOKEN` as the alternative, and tells the agent not to ask for the token in the conversation or to pass it on the command line, where it would end up in the transcript and the shell history.
+The same agent-mode hint appears when an OAuth refresh fails at the API layer (token revoked or expired server-side).
+
 ### `login`
 
 Authenticate to Dash0 via OAuth 2.0 with PKCE.
 Opens the system browser, listens on a localhost TCP port for the callback, exchanges the authorization code for tokens, and saves them in the target profile.
 
 ```bash
-dash0 login [--profile <name>] [--api-url <url>] [--port <n>] [--timeout <duration>]
+dash0 login [--profile <name>] [--api-url <url>] [--port <n>] [--timeout <duration>] [--force]
 ```
 
 _For the exact, always-current flag list, run `dash0 --agent-mode login --help`._
@@ -19,13 +36,23 @@ State machine:
   Re-login on an OAuth-active profile revokes the prior refresh token best-effort.
 - **Static target** — prompts: `<profile> uses a static auth token. Convert it to an OAuth profile (the existing auth token will be discarded)? [y/N]:`.
   Aborts cleanly on `n`.
-- **No-auth target** — prompts: `<profile> has no auth token configured. Mark it as OAuth and log in? [y/N]:`.
-  Aborts cleanly on `n`.
+- **No-auth target** — proceeds silently and marks the profile as OAuth, because it holds no token to discard.
 - **Missing target** — prompts to create the profile as OAuth before proceeding.
 - **No active profile and no `--profile`** — fails immediately with a hint pointing at `dash0 config profiles create` and `dash0 login --profile <name>`.
 
-The command requires an interactive terminal.
-In agent mode or when stdout is not a TTY, it exits with an error pointing at the static-token fallback (`DASH0_AUTH_TOKEN` or `dash0 config profiles create --auth-token`).
+`--force` answers the static and missing-target prompts with yes.
+Where nobody can answer a prompt, because stdin is not a terminal or agent mode is on, those two targets fail with a hint to re-run the same command with `--force`.
+Agent mode never answers these prompts by itself, because converting a static profile discards its token.
+
+The command needs no terminal, because the login completes in the browser.
+When an AI coding agent needs you to log in, it asks you to run `dash0 login`; in Claude Code, type `! dash0 login` in the prompt, which runs it in the agent's session and shows the result to the agent.
+The command prints the URL it opens on stderr, and never prints a token.
+
+Declining the login on the consent page ends the command at once with `the login was declined in the browser; nothing was changed`.
+The profile keeps its earlier tokens, if it had any.
+In agent mode, the hint tells the agent not to run `dash0 login` again unless the user asks for it.
+
+In CI, where the `CI` environment variable is set, nobody can complete the browser login, so the command fails at once and points at `DASH0_AUTH_TOKEN` and `--auth-token-file`.
 
 Log in to the active profile:
 
@@ -69,14 +96,15 @@ _For the exact, always-current flag list, run `dash0 --agent-mode logout --help`
 Refuses to operate on static-token profiles and points the user at `dash0 config profiles delete` instead.
 Logging out of an OAuth-empty profile is a no-op and exits 0.
 
-In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`, also auto-detected from agent env vars like `CLAUDE_CODE`), `logout` requires an explicit `--force` and otherwise refuses with an error.
-This mirrors `dash0 login`'s blanket refusal to run in agent mode: both directions of the OAuth session transition require deliberate user intent, so an AI agent invoking `dash0 logout` cannot silently revoke the refresh token of whichever profile the env points at.
+In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`, also auto-detected from agent env vars like `CLAUDE_CODE`), `logout` requires an explicit `--force` before it revokes a refresh token, and otherwise refuses with an error.
+Ending a session needs deliberate intent, so an AI agent invoking `dash0 logout` cannot silently revoke the refresh token of whichever profile the env points at.
+A static profile and a profile that is already logged out need no `--force`: the first fails with the hint to delete the profile, and the second succeeds without changes.
 
 Log out of the active profile:
 
 ```bash
 $ dash0 logout
-Log out of the active profile 'prod' (revoking its OAuth refresh token)? [y/N]: y
+Log out of the active profile "prod" (revoking its OAuth refresh token)? [y/N]: y
 Logged out.
 ```
 

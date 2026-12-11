@@ -1,6 +1,6 @@
 ---
 name: dash0-cli
-description: Use when working with Dash0 observability data or configuration via the dash0 CLI (the `dash0` binary) — querying logs, spans, traces, metrics, or failed checks; managing dashboards, views, check rules, synthetic checks, service level objectives (SLOs), recording rules, notification channels, spam filters, time series aggregations, signal-to-metrics rules, sampling rules, or telemetry transformation rules; sending OTLP telemetry or deployment events; or managing teams, members, and profiles. Trigger on "Dash0", "dash0 CLI", or any of these operations.
+description: Use when working with Dash0 observability data or configuration via the dash0 CLI (the `dash0` binary) — querying logs, spans, traces, metrics, or failed checks; managing dashboards, views, check rules, synthetic checks, service level objectives (SLOs), recording rules, notification channels, spam filters, time series aggregations, signal-to-metrics rules, sampling rules, or telemetry transformation rules; sending OTLP telemetry or deployment events; managing teams, members, and profiles; or logging in to Dash0 (`dash0 login`, `dash0 logout`), including when a command fails because the user is not logged in or the session expired. Trigger on "Dash0", "dash0 CLI", or any of these operations.
 ---
 
 <!-- This file is packaged with the dash0-cli distribution. Installed copies are overwritten by `dash0 skill install` / `make skill-bundle`; edit the hand-curated source at internal/skill/content/SKILL.md in the dash0hq/dash0-cli repository instead. -->
@@ -29,6 +29,8 @@ description: Use when working with Dash0 observability data or configuration via
 ## Prerequisites
 
 Every command that talks to the Dash0 API or OTLP endpoint needs credentials, resolved in this order (first match wins): CLI flags (`--api-url`, `--otlp-url`, `--auth-token` or `--auth-token-file <path>`, `--dataset`), environment variables (`DASH0_API_URL`, `DASH0_OTLP_URL`, `DASH0_AUTH_TOKEN`, `DASH0_DATASET`), then the selected profile (`--profile` flag → `DASH0_PROFILE` env var → the active profile on disk). See the `config` and `login` topics for profile management and OAuth authentication.
+
+When a command fails because an OAuth profile is not logged in, or its session expired, do not ask the user for a token: ask them to run `dash0 login` (in Claude Code, to type `! dash0 login` in the prompt), which logs them in through their browser, then retry.
 
 ## Global flags
 

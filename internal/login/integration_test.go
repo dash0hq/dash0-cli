@@ -305,10 +305,34 @@ func driveBrowserOnce(t *testing.T) func() {
 
 func forceInteractive(t *testing.T) {
 	t.Helper()
-	prev := isTerminal
-	isTerminal = func() bool { return true }
-	t.Cleanup(func() { isTerminal = prev })
+	setCanPrompt(t, true)
+	setInCI(t, false)
 	t.Setenv("DASH0_AGENT_MODE", "0")
+}
+
+// forceAgentShellEscape mimics `! dash0 login` typed in Claude Code: agent
+// mode is on and no prompt can be answered, but the user is at the browser.
+func forceAgentShellEscape(t *testing.T) {
+	t.Helper()
+	setCanPrompt(t, false)
+	setInCI(t, false)
+	prev := agentmode.Enabled
+	agentmode.Enabled = true
+	t.Cleanup(func() { agentmode.Enabled = prev })
+}
+
+func setCanPrompt(t *testing.T, v bool) {
+	t.Helper()
+	prev := canPrompt
+	canPrompt = func() bool { return v }
+	t.Cleanup(func() { canPrompt = prev })
+}
+
+func setInCI(t *testing.T, v bool) {
+	t.Helper()
+	prev := inCI
+	inCI = func() bool { return v }
+	t.Cleanup(func() { inCI = prev })
 }
 
 func TestRunLogin_OnOAuthEmpty_Silent(t *testing.T) {
@@ -521,14 +545,120 @@ func TestRunLogin_OnOAuthActiveWithoutStoredClientID_DoesNotRevokeWithFreshClien
 		"with no stored client ID resolvable before registration, the revoke must go out without a client_id and fail honestly")
 }
 
-func TestRunLogin_RejectsInAgentMode(t *testing.T) {
-	prev := isTerminal
-	isTerminal = func() bool { return false }
-	t.Cleanup(func() { isTerminal = prev })
+func TestRunLogin_RefusesInCI(t *testing.T) {
+	setInCI(t, true)
 
 	err := runLogin(context.Background(), loginOptions{APIURL: "https://api.example.com"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "interactive terminal")
+	assert.Contains(t, err.Error(), "cannot run in CI")
+	assert.Contains(t, err.Error(), "DASH0_AUTH_TOKEN")
+}
+
+// TestRunLogin_FromAgentShellEscape_OnOAuthEmpty_LogsIn covers `! dash0 login`
+// in Claude Code: no terminal and agent mode on, but the profile is already an
+// OAuth profile, so no confirmation is needed and the browser login completes.
+func TestRunLogin_FromAgentShellEscape_OnOAuthEmpty_LogsIn(t *testing.T) {
+	forceAgentShellEscape(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "oauth-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+
+	defer driveBrowserOnce(t)()
+
+	require.NoError(t, runLogin(context.Background(), loginOptions{Timeout: 5 * time.Second}))
+
+	active, err := store.GetActiveProfile()
+	require.NoError(t, err)
+	require.NotEmpty(t, active.Configuration.OAuth.RefreshToken)
+}
+
+// TestRunLogin_FromAgentShellEscape_OnNoAuthProfile_LogsInWithoutForce checks
+// that a profile without any token is turned into an OAuth profile without
+// --force: there is nothing to discard.
+func TestRunLogin_FromAgentShellEscape_OnNoAuthProfile_LogsInWithoutForce(t *testing.T) {
+	forceAgentShellEscape(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, _ := profiles.NewStore()
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name:          "no-auth",
+		Configuration: profiles.Configuration{ApiUrl: server.URL()},
+	}))
+
+	defer driveBrowserOnce(t)()
+	require.NoError(t, runLogin(context.Background(), loginOptions{ProfileName: "no-auth", Timeout: 5 * time.Second}))
+
+	all, _ := store.GetProfiles()
+	require.NotNil(t, all[0].Configuration.OAuth)
+	require.NotEmpty(t, all[0].Configuration.OAuth.RefreshToken)
+}
+
+// TestRunLogin_FromAgentShellEscape_OnStaticProfile_RequiresForce checks that
+// agent mode never auto-confirms discarding a static token: without a prompt,
+// only --force converts the profile.
+func TestRunLogin_FromAgentShellEscape_OnStaticProfile_RequiresForce(t *testing.T) {
+	forceAgentShellEscape(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, _ := profiles.NewStore()
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "static-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl:    server.URL(),
+			AuthToken: "auth_static_xxxxxxxxxxxx",
+		},
+	}))
+
+	err := runLogin(context.Background(), loginOptions{ProfileName: "static-prof", Timeout: 5 * time.Second})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `profile "static-prof" uses a static auth token`)
+	assert.Contains(t, err.Error(), "`dash0 login --profile static-prof --force`")
+
+	all, _ := store.GetProfiles()
+	require.Equal(t, "auth_static_xxxxxxxxxxxx", all[0].Configuration.AuthToken)
+	require.Nil(t, all[0].Configuration.OAuth)
+
+	defer driveBrowserOnce(t)()
+	require.NoError(t, runLogin(context.Background(), loginOptions{ProfileName: "static-prof", Timeout: 5 * time.Second, Force: true}))
+
+	all, _ = store.GetProfiles()
+	require.NotNil(t, all[0].Configuration.OAuth)
+	require.NotEmpty(t, all[0].Configuration.OAuth.RefreshToken)
+}
+
+func TestRunLogin_FromAgentShellEscape_OnMissingProfile_HintRepeatsFlags(t *testing.T) {
+	forceAgentShellEscape(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	err := runLogin(context.Background(), loginOptions{
+		ProfileName: "fresh",
+		APIURL:      "https://api.example.com",
+		Timeout:     5 * time.Second,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `profile "fresh" does not exist`)
+	assert.Contains(t, err.Error(), "`dash0 login --profile fresh --api-url https://api.example.com --force`")
+
+	store, _ := profiles.NewStore()
+	all, _ := store.GetProfiles()
+	require.Empty(t, all, "no profile may be created without --force")
 }
 
 func TestRunLogout_OnOAuthActive_ClearsState(t *testing.T) {
@@ -620,8 +750,7 @@ func TestRunLogout_OnOAuthEmpty_NoOp(t *testing.T) {
 // TestRunLogout_AgentModeRequiresForce verifies that agent-mode-driven
 // invocations cannot silently destroy an OAuth session: refresh-token
 // revocation and clearing of the local OAuth state must be opted into
-// with --force, mirroring `dash0 login`'s blanket refusal to run in agent
-// mode. Without this gate, an AI agent invoking `dash0 logout` (whether
+// with --force. Without this gate, an AI agent invoking `dash0 logout` (whether
 // or not it passes --profile <name>) would tear down whichever session
 // the env points at, because ConfirmDestructiveOperation auto-confirms
 // in agent mode.
@@ -671,6 +800,48 @@ func TestRunLogout_AgentModeRequiresForce(t *testing.T) {
 	all, _ = store.GetProfiles()
 	require.Equal(t, "", all[0].Configuration.OAuth.RefreshToken)
 	require.Equal(t, "", all[0].Configuration.AuthToken)
+}
+
+// TestRunLogout_AgentMode_OnStatic_ReportsNotOAuthFirst checks that an agent
+// learns that a static profile has nothing to log out of on the first call,
+// instead of being asked for a --force that would only lead to that error.
+func TestRunLogout_AgentMode_OnStatic_ReportsNotOAuthFirst(t *testing.T) {
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+	prev := agentmode.Enabled
+	agentmode.Enabled = true
+	defer func() { agentmode.Enabled = prev }()
+
+	store, _ := profiles.NewStore()
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "stat",
+		Configuration: profiles.Configuration{
+			ApiUrl:    "https://api.example.com",
+			AuthToken: "auth_xxxxxxxxxxxxxxxx",
+		},
+	}))
+
+	err := runLogout(context.Background(), logoutOptions{ProfileName: "stat"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not an OAuth profile")
+	assert.NotContains(t, err.Error(), "--force")
+}
+
+func TestRunLogout_AgentMode_OnOAuthEmpty_NeedsNoForce(t *testing.T) {
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+	prev := agentmode.Enabled
+	agentmode.Enabled = true
+	defer func() { agentmode.Enabled = prev }()
+
+	store, _ := profiles.NewStore()
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "empty-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: "https://api.example.com",
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+
+	require.NoError(t, runLogout(context.Background(), logoutOptions{}))
 }
 
 func TestRunLogout_OnStaticActive_ErrorsWithoutProfileHint(t *testing.T) {
@@ -820,15 +991,16 @@ func TestRunLogin_MissingRefreshToken_Aborts(t *testing.T) {
 }
 
 // TestRunLogin_AuthorizationServerError_Surfaces asserts that an OAuth
-// error redirect (access_denied, etc.) surfaces verbatim to the user with
-// both error code and description.
+// error redirect surfaces verbatim to the user with both error code and
+// description. access_denied has its own message; see
+// TestRunLogin_Declined_KeepsSessionAndSaysSo.
 func TestRunLogin_AuthorizationServerError_Surfaces(t *testing.T) {
 	forceInteractive(t)
 	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
 
 	server := newFakeOAuthServer(t)
 	defer server.Close()
-	server.authorizeErrorCode.Store("access_denied")
+	server.authorizeErrorCode.Store("server_error")
 
 	store, _ := profiles.NewStore()
 	require.NoError(t, store.AddProfile(profiles.Profile{
@@ -846,11 +1018,64 @@ func TestRunLogin_AuthorizationServerError_Surfaces(t *testing.T) {
 		Timeout:     5 * time.Second,
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "access_denied")
+	assert.Contains(t, err.Error(), "server_error")
 	assert.Contains(t, err.Error(), "fake server injected error")
 
 	all, _ := store.GetProfiles()
 	require.Empty(t, all[0].Configuration.AuthToken)
+}
+
+// TestRunLogin_Declined_KeepsSessionAndSaysSo covers a user who declines a
+// re-login on the consent page: the existing session survives, and the error
+// says the login was declined rather than surfacing a raw OAuth error code.
+func TestRunLogin_Declined_KeepsSessionAndSaysSo(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		agentMode bool
+		wantHint  string
+	}{
+		{name: "human", wantHint: "Run `dash0 login` again"},
+		{name: "agent", agentMode: true, wantHint: "Do not run `dash0 login` again unless the user asks"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.agentMode {
+				forceAgentShellEscape(t)
+			} else {
+				forceInteractive(t)
+			}
+			t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+			server := newFakeOAuthServer(t)
+			defer server.Close()
+			server.authorizeErrorCode.Store("access_denied")
+
+			store, _ := profiles.NewStore()
+			require.NoError(t, store.AddProfile(profiles.Profile{
+				Name: "logged-in",
+				Configuration: profiles.Configuration{
+					ApiUrl:    server.URL(),
+					AuthToken: "dash0_at_still_valid",
+					OAuth: &profiles.OAuthState{
+						ClientID:     "client-fake-1234",
+						RefreshToken: "dash0_rt_still_valid",
+						ExpiresAt:    time.Now().Add(time.Hour),
+					},
+				},
+			}))
+
+			defer driveBrowserOnce(t)()
+
+			err := runLogin(context.Background(), loginOptions{ProfileName: "logged-in", Timeout: 5 * time.Second})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "the login was declined in the browser; nothing was changed")
+			assert.Contains(t, err.Error(), tc.wantHint)
+
+			require.Empty(t, server.Revoked(), "a declined login must not revoke the existing refresh token")
+			all, _ := store.GetProfiles()
+			require.Equal(t, "dash0_at_still_valid", all[0].Configuration.AuthToken)
+			require.Equal(t, "dash0_rt_still_valid", all[0].Configuration.OAuth.RefreshToken)
+		})
+	}
 }
 
 func TestRunLogout_OnStaticNonActive_ErrorsWithProfileHint(t *testing.T) {
