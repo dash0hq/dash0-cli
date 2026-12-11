@@ -12,7 +12,7 @@ The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats,
 
 ### Identifier
 
-`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` deletes by it.
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
 
 | Kind | Identifier field | Notes |
 |------|------------------|-------|
@@ -31,7 +31,7 @@ Without `dash0.com/origin`, each alert's inferred origin hashes the CRD's `metad
 
 This derivation exists because upsert is PUT (create-or-*replace*), and the CRD-level label is the only identifier a multi-alert CRD has to work with — reusing it verbatim for every alert would upsert them all to the exact same check rule, so only the last alert applied in document order would end up with a real check rule at all, silently losing every other one.
 The derived id is stable across repeated applies of unchanged content (neither the CRD's label nor an unrenamed alert's composed name changes) and across reordering the CRD's rules (it depends on the alert's name, not its position), so upsert idempotency holds the same way it does for a single-alert CRD.
-Renaming an alert changes its derived id, the same way `--since` already treats a renamed alert as a delete-and-recreate (see `apply --since` (see `dash0 skill show apply`)'s PrometheusRule CRD handling) — there is no separate, more stable identity for one alert within a CRD to fall back to.
+Renaming an alert changes its derived id, the same way `--since` already treats a renamed alert as a delete-and-recreate (see `apply --since`'s PrometheusRule CRD handling in `dash0 skill show apply`) — there is no separate, more stable identity for one alert within a CRD to fall back to.
 
 > [!NOTE]
 > If a multi-alert CRD with a `dash0.com/id` label was applied before this derivation existed, its literal `dash0.com/id` held whichever alert last applied under the old, colliding behavior.

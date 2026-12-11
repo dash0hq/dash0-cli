@@ -39,7 +39,7 @@ A grant in an Agent0 skill's `spec.permissions` that leaves out `defaultEnabled`
 All documents are fetched before anything is printed.
 If any single fetch fails for a reason other than the asset simply not existing yet — an auth failure, a 5xx, a network error — the entire preview is aborted and nothing is printed, so a partial, misleading report is never shown.
 
-`--since <ref>` previews deletions the same way `apply --since` computes them (see `apply --since` (see `dash0 skill show apply`) for the full identity/ref-resolution semantics) — by identifier, using local git history — but never deletes anything, regardless of confirmation.
+`--since <ref>` previews deletions the same way `apply --since` computes them (see `apply --since` in `dash0 skill show apply` for the full identity/ref-resolution semantics) — by identifier, using local git history — but never deletes anything, regardless of confirmation.
 A non-ancestor `--since` ref prints the same warning `apply` does, then still computes and shows the plan: `diff` never mutates, so there is nothing to confirm before proceeding.
 A removed document without `dash0.com/id` or `dash0.com/origin` is listed as a deletion at its inferred origin, as `apply --since` deletes it.
 `diff` reads the inferred origin first, as `apply --since` does, so when nothing is there it prints the same warning and does not list the deletion.

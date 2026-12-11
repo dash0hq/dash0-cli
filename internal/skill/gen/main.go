@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -45,6 +46,11 @@ type topicSpec struct {
 	// "PrometheusRule (alerting rules)").
 	identifierRows []string
 
+	// subcommands lists the subcommands the kind has, for the sentences
+	// that point at "How asset commands work". Empty means the standard
+	// five: list, get, create, update, and delete.
+	subcommands []string
+
 	// assetYAMLLabels, when non-empty, extracts the labeled YAML example(s)
 	// from the "Asset YAML formats" section whose label line contains the
 	// given substring (case-sensitive, matched against the label as
@@ -70,12 +76,14 @@ var topics = []topicSpec{
 		name:           "automerge",
 		quickRefRows:   []string{"AutoMerge settings"},
 		identifierRows: []string{"DarkplaneRepositorySettings"},
+		subcommands:    []string{"get", "update"},
 		sections:       []string{"automerge settings get", "automerge settings update"},
 	},
 	{
 		name:           "aws-log-group-policies",
 		quickRefRows:   []string{"AWS log-group policies"},
 		identifierRows: []string{"Dash0AwsLogGroupInstrumentationPolicy"},
+		subcommands:    []string{"get", "update", "delete"},
 		sections: []string{
 			"aws-log-group-policies get", "aws-log-group-policies update", "aws-log-group-policies delete",
 		},
@@ -85,6 +93,7 @@ var topics = []topicSpec{
 		name:           "aws-metric-scrape-configs",
 		quickRefRows:   []string{"AWS metric scrape configs"},
 		identifierRows: []string{"Dash0AwsMetricScrapeConfig"},
+		subcommands:    []string{"get", "update", "delete"},
 		sections: []string{
 			"aws-metric-scrape-configs get", "aws-metric-scrape-configs update", "aws-metric-scrape-configs delete",
 		},
@@ -367,8 +376,36 @@ func main() {
 	}
 }
 
+var standardSubcommands = []string{"list", "get", "create", "update", "delete"}
+
+// codeList renders items as "`a`, `b`, and `c`".
+func codeList(items []string) string {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = "`" + item + "`"
+	}
+	switch len(quoted) {
+	case 1:
+		return quoted[0]
+	case 2:
+		return quoted[0] + " and " + quoted[1]
+	}
+	return strings.Join(quoted[:len(quoted)-1], ", ") + ", and " + quoted[len(quoted)-1]
+}
+
 func buildTopic(spec topicSpec, lines []string, headings []heading, tables assetTables) (string, error) {
 	var b strings.Builder
+
+	subcommands := spec.subcommands
+	if len(subcommands) == 0 {
+		subcommands = standardSubcommands
+	}
+	// The command that writes a document besides apply: create, or update
+	// for a kind without create.
+	writer := "update"
+	if slices.Contains(subcommands, "create") {
+		writer = "create"
+	}
 
 	if len(spec.quickRefRows) > 0 {
 		rows, err := tables.quickRef.rows(spec.quickRefRows)
@@ -377,8 +414,8 @@ func buildTopic(spec topicSpec, lines []string, headings []heading, tables asset
 		}
 		b.WriteString("### Quick reference\n\n")
 		b.WriteString(rows)
-		b.WriteString("\n\nThe `list`, `get`, `create`, `update`, and `delete` subcommands, output formats, and `--dry-run` " +
-			"work as described in \"How asset commands work\" in `dash0 skill show`.\n\n")
+		fmt.Fprintf(&b, "\n\nThe %s subcommands, output formats, and `--dry-run` "+
+			"work as described in \"How asset commands work\" in `dash0 skill show`.\n\n", codeList(subcommands))
 	}
 
 	if len(spec.identifierRows) > 0 {
@@ -387,8 +424,8 @@ func buildTopic(spec topicSpec, lines []string, headings []heading, tables asset
 			return "", fmt.Errorf("identifier table: %w", err)
 		}
 		b.WriteString("### Identifier\n\n")
-		b.WriteString("`create` and `apply` read the identifier below to decide whether a document creates or " +
-			"updates an asset, and `apply --since` deletes by it.\n\n")
+		fmt.Fprintf(&b, "`%s` and `apply` read the identifier below to decide whether a document creates or "+
+			"updates an asset, and `apply --since` finds a removed document by it.\n\n", writer)
 		b.WriteString(rows)
 		b.WriteString("\n\n")
 	}
@@ -839,26 +876,113 @@ func rewriteAnchors(content, topic string, skillHeadings, owners map[string]stri
 	local := headingAnchors(content)
 	lines := strings.Split(content, "\n")
 	forEachProseLine(content, func(i int, line string) {
-		lines[i] = anchorLinkRe.ReplaceAllStringFunc(line, func(link string) string {
-			m := anchorLinkRe.FindStringSubmatch(link)
-			text, anchor := m[1], m[2]
+		lines[i] = rewriteLineAnchors(line, func(anchor string) (linkTarget, bool) {
 			if _, ok := local[anchor]; ok {
-				return link
+				return linkTarget{}, true
 			}
 			skillAnchor := anchor
 			if alias, ok := skillAnchorAliases[anchor]; ok {
 				skillAnchor = alias
 			}
 			if title, ok := skillHeadings[skillAnchor]; ok {
-				return fmt.Sprintf("%s (see \"%s\" in `dash0 skill show`)", text, title)
+				return linkTarget{skillTitle: title}, false
 			}
 			if owner, ok := owners[anchor]; ok && owner != topic {
-				return fmt.Sprintf("%s (see `dash0 skill show %s`)", text, owner)
+				return linkTarget{topic: owner}, false
 			}
-			return text
+			return linkTarget{}, false
 		})
 	})
 	return strings.Join(lines, "\n")
+}
+
+// linkTarget is where the section of a rewritten link is: a SKILL.md heading
+// or another topic. Neither is set when no part of the bundle carries it.
+type linkTarget struct {
+	skillTitle string
+	topic      string
+}
+
+var (
+	// seeBeforeLinkRe matches "see " or "see the " right before a link.
+	seeBeforeLinkRe = regexp.MustCompile(`(?i)\bsee (the )?$`)
+	// clauseEndRe matches where the clause after a link ends.
+	clauseEndRe = regexp.MustCompile(`\)| — |;|, |\.(\s|$)`)
+)
+
+// rewriteLineAnchors rewrites the in-page links of one line, last to first,
+// so the text before each link is still the original when it is read.
+//
+// A link after "see" or "see the" already reads as a pointer, so it names the
+// destination in place: `see "<heading>" in `dash0 skill show“, or
+// `see <text> in `dash0 skill show <topic>“. Any other link keeps its text
+// and gets a "(see …)" pointer after it. A pointer for a link followed by a
+// possessive ("'s") goes to the end of the clause, so the possessive still
+// attaches to the link text.
+func rewriteLineAnchors(line string, resolve func(anchor string) (linkTarget, bool)) string {
+	matches := anchorLinkRe.FindAllStringSubmatchIndex(line, -1)
+	for k := len(matches) - 1; k >= 0; k-- {
+		m := matches[k]
+		text, anchor := line[m[2]:m[3]], line[m[4]:m[5]]
+		target, keep := resolve(anchor)
+		if keep {
+			continue
+		}
+		before, after := line[:m[0]], line[m[1]:]
+		if target == (linkTarget{}) {
+			line = before + text + after
+			continue
+		}
+
+		if sm := seeBeforeLinkRe.FindStringSubmatchIndex(before); sm != nil {
+			if sm[2] >= 0 && !strings.HasPrefix(after, " section") {
+				before = before[:sm[2]] // drop "the "
+			}
+			name := text
+			if target.skillTitle != "" {
+				name = "\"" + target.skillTitle + "\""
+			}
+			switch {
+			case strings.HasPrefix(after, "'s"):
+				// "see X in `dash0 skill show`'s Y" would not read; put the
+				// pointer after "X's Y".
+				line = before + name + insertAtClauseEnd(after, " in "+showCommand(target))
+			case strings.HasPrefix(after, " section"):
+				line = before + name + " section of " + showCommand(target) + strings.TrimPrefix(after, " section")
+			default:
+				line = before + name + " in " + showCommand(target) + after
+			}
+			continue
+		}
+
+		pointer := " (see " + showCommand(target) + ")"
+		if target.skillTitle != "" {
+			pointer = " (see \"" + target.skillTitle + "\" in " + showCommand(target) + ")"
+		}
+		if strings.HasPrefix(after, "'s") {
+			line = before + text + insertAtClauseEnd(after, pointer)
+		} else {
+			line = before + text + pointer + after
+		}
+	}
+	return line
+}
+
+// showCommand is the `dash0 skill show` call that prints target.
+func showCommand(target linkTarget) string {
+	if target.topic != "" {
+		return "`dash0 skill show " + target.topic + "`"
+	}
+	return "`dash0 skill show`"
+}
+
+// insertAtClauseEnd inserts s where the clause that text starts ends.
+func insertAtClauseEnd(text, s string) string {
+	end := len(text)
+	if loc := clauseEndRe.FindStringIndex(text); loc != nil {
+		end = loc[0]
+	}
+	return text[:end] + s + text[end:]
 }
 
 // unresolvedAnchors lists the in-page links of content whose anchor is not a

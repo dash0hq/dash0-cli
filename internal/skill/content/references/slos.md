@@ -12,7 +12,7 @@ The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats,
 
 ### Identifier
 
-`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` deletes by it.
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
 
 | Kind | Identifier field | Notes |
 |------|------------------|-------|

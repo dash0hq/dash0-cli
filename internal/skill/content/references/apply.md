@@ -55,7 +55,7 @@ An SLO exported from another organization has an id that is not found there, so 
 `Dash0GenerativeAiEvaluation` documents are evals, dispatched to the dataset-scoped generative AI evaluations endpoint.
 They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), the same as `SLO` documents above.
 `metadata.name` is unique per dataset, so an eval that an earlier CLI version created by POST, at a server-assigned origin, makes the next apply fail with a name collision until you delete that eval or set its origin in the document.
-See Eval documents (see `dash0 skill show evals`) for the fields the CLI removes before it writes and the fields that cannot change after create.
+See Eval documents in `dash0 skill show evals` for the fields the CLI removes before it writes and the fields that cannot change after create.
 
 `Dash0Dataset` documents are dispatched to the organization-level datasets endpoint (not associated with a dataset).
 The slug, in `spec.slug` or `metadata.labels["dash0.com/id"]`, is required: a document without it fails during the validation phase, before any document in the run is applied.
@@ -97,7 +97,7 @@ Grant the admin role, or keep aggregations in their own `-f` target, so a role f
 
 > [!IMPORTANT]
 > Time series aggregation origins are unique per organization, while each aggregation belongs to exactly one dataset.
-> You therefore cannot apply one document with an explicit origin to two datasets; see Routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`).
+> You therefore cannot apply one document with an explicit origin to two datasets; see "Asset identifiers and idempotent upsert" in `dash0 skill show`.
 > The second apply fails with `400 ... associated with a different dataset`, and the CLI adds a hint naming the organization-wide origin namespace.
 > Use a distinct origin per dataset, for example `dash0-cli_http-server-request-duration-staging`.
 
@@ -114,7 +114,7 @@ They follow the routing rule (see "Asset identifiers and idempotent upsert" in `
 A document without `spec.enabled` or `spec.conditions`, with more than 32 `ottl` and `error` conditions, or with `spec.rateLimit` on a rule whose conditions are all `probabilistic`, fails during the validation phase, before any document in the run is applied.
 Origins and IDs are unique per organization while each rule belongs to one dataset.
 The GET honors `--dataset`, so a rule stored in another dataset fails it with an error that names the cause, before anything is written, and `diff` reports the same error.
-Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see Sampling rules (see `dash0 skill show sampling-rules`).
+Every write requires the organization admin role, and a write that turns sampling on for the dataset prints a warning; see Sampling rules in `dash0 skill show sampling-rules`.
 
 `Dash0TelemetryTransformationRule` documents use the dataset-scoped telemetry transformation rules endpoint.
 They follow the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), and support multi-document files, `--dry-run`, and `--since`.

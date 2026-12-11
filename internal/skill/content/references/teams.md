@@ -12,7 +12,7 @@ The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats,
 
 ### Identifier
 
-`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` deletes by it.
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` finds a removed document by it.
 
 | Kind | Identifier field | Notes |
 |------|------------------|-------|
@@ -71,7 +71,7 @@ Create a team. Two modes are supported.
 **Declarative** — read a `TeamDefinitionV1Alpha1` YAML/JSON document.
 The team follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`): the CLI reads `dash0.com/id` first and updates the team at the id when it exists.
 Otherwise it writes by `dash0.com/origin`, or by the origin it infers when the document has none, so creating the same document again updates the same team.
-See the Asset identifiers and idempotent upsert (see "Asset identifiers and idempotent upsert" in `dash0 skill show`) section for the full rationale.
+See the "Asset identifiers and idempotent upsert" section of `dash0 skill show` for the full rationale.
 
 ```bash
 dash0 -X teams create -f <file>
@@ -116,7 +116,7 @@ dash0 -X teams update [<id>] -f <file> [--dry-run]
 ```
 
 The file must have the same shape `teams create -f` accepts and `teams get -o yaml` produces, so the export → edit → reapply loop round-trips cleanly.
-If the positional `<id>` argument is omitted, the CLI derives the target team from the document's `dash0.com/id` label, then its `dash0.com/origin` label, as `apply` does; see the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`).
+If the positional `<id>` argument is omitted, the CLI derives the target team from the document's `dash0.com/id` label, then its `dash0.com/origin` label, as `apply` does; see "Asset identifiers and idempotent upsert" in `dash0 skill show`.
 When both a positional `<id>` and one of the labels are present, the argument must match the origin or the id in the file; otherwise the command fails before any API call.
 
 Unlike `teams create -f`, `teams update -f` does not create a new team on 404 — the team must already exist.
