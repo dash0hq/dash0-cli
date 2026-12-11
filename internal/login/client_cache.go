@@ -1,0 +1,110 @@
+package login
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+
+	dash0api "github.com/dash0hq/dash0-api-client-go"
+	"github.com/dash0hq/dash0-cli/internal/version"
+)
+
+// cachedClientCheckTimeout bounds the request that checks a cached client
+// before the browser opens, so a slow authorization server cannot eat the
+// login budget before the user sees the consent page.
+const cachedClientCheckTimeout = 10 * time.Second
+
+// sameLoopbackRedirect reports whether two redirect URIs differ at most in
+// their port, with both on http and the same loopback IP literal. RFC 8252
+// section 7.3 asks the authorization server to accept any port for a
+// loopback redirect URI, because a native app binds an ephemeral port on
+// every run; the Dash0 authorization server does, so a client registered
+// for one port serves every later login. Everything except the port must
+// match, as it must on the server.
+func sameLoopbackRedirect(registered, requested string) bool {
+	if registered == requested {
+		return true
+	}
+	a, ok := parseLoopbackRedirect(registered)
+	if !ok {
+		return false
+	}
+	b, ok := parseLoopbackRedirect(requested)
+	if !ok {
+		return false
+	}
+	return a.Hostname() == b.Hostname() &&
+		a.EscapedPath() == b.EscapedPath() &&
+		a.RawQuery == b.RawQuery &&
+		a.User.String() == b.User.String()
+}
+
+func parseLoopbackRedirect(uri string) (*url.URL, bool) {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "http" || u.Opaque != "" || u.Fragment != "" {
+		return nil, false
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !(ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback)) {
+		return nil, false
+	}
+	return u, true
+}
+
+// authorizationServerAcceptsClient asks the authorize endpoint, without
+// following its redirect, whether it accepts clientID with redirectURI.
+// The authorization server checks the client and the redirect URI before
+// it redirects to the login page, and answers a rejection with a 4xx that
+// the browser would show to the user while the CLI waits for a callback
+// that never comes. The token endpoint cannot tell us instead: the Dash0
+// authorization server answers an unknown client there with invalid_grant,
+// not invalid_client.
+//
+// Only a 4xx answer counts as a rejection. A network error or a 5xx keeps
+// the cached client, because registering a new one would most likely fail
+// the same way and, if it did not, leave another client behind.
+//
+// The check costs one pending authorization request on the server, which
+// expires unused after a few minutes.
+func authorizationServerAcceptsClient(ctx context.Context, oauthClient dash0api.OAuthClient, clientID, redirectURI string) bool {
+	pkce, err := dash0api.GeneratePKCEPair()
+	if err != nil {
+		return true
+	}
+	state, err := dash0api.GenerateOAuthState()
+	if err != nil {
+		return true
+	}
+	authorizeURL, err := oauthClient.AuthorizeURL(&dash0api.AuthorizeURLParams{
+		ResponseType:        dash0api.Code,
+		ClientID:            clientID,
+		RedirectURI:         redirectURI,
+		CodeChallenge:       pkce.Challenge,
+		CodeChallengeMethod: dash0api.S256,
+		State:               state,
+	})
+	if err != nil {
+		return true
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, cachedClientCheckTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, authorizeURL, nil)
+	if err != nil {
+		return true
+	}
+	req.Header.Set("User-Agent", version.UserAgent())
+	httpClient := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return true
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	return resp.StatusCode < 400 || resp.StatusCode >= 500
+}
