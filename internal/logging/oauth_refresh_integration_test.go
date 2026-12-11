@@ -280,8 +280,8 @@ func TestQueryLogs_OAuthRefreshRejectedMidQuery(t *testing.T) {
 }
 
 // TestQueryLogs_OAuthRefreshRejectedMidQueryAgentMode covers the same failure in
-// agent mode, where `dash0 login` cannot run and the hint must name the
-// static-token escape hatches instead.
+// agent mode, where the agent cannot complete the browser login, so the hint
+// asks the user to log in and names the static-token alternative.
 func TestQueryLogs_OAuthRefreshRejectedMidQueryAgentMode(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	// Set the flag directly rather than via agentmode.Init: Init(false) re-runs
@@ -308,8 +308,8 @@ func TestQueryLogs_OAuthRefreshRejectedMidQueryAgentMode(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DASH0_AUTH_TOKEN")
-	assert.NotContains(t, err.Error(), "Run `dash0 login",
-		"agent mode must not point at a command that refuses to run there")
+	assert.Contains(t, err.Error(), "Ask the user to",
+		"agent mode must hand the login to the user")
 }
 
 // TestQueryLogs_StaticTokenIsNotRefreshed guards the escape hatch the customer

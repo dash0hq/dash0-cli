@@ -588,8 +588,8 @@ func TestIsAlreadyDeleted_UsesAssetNameWhenAvailable(t *testing.T) {
 }
 
 // TestCheckOAuthOnOtlp_AgentModeMessage asserts the agent-mode branch
-// drops the `dash0 login` reference (login is off-limits there) and
-// keeps DASH0_AUTH_TOKEN + the profile conversion as escape hatches.
+// drops the `dash0 login` reference (a login does not help OTLP ingestion),
+// names DASH0_AUTH_TOKEN, and never puts a token on the command line.
 func TestCheckOAuthOnOtlp_AgentModeMessage(t *testing.T) {
 	os.Unsetenv("DASH0_AUTH_TOKEN")
 
@@ -616,8 +616,11 @@ func TestCheckOAuthOnOtlp_AgentModeMessage(t *testing.T) {
 	if !strings.Contains(err.Error(), "DASH0_AUTH_TOKEN") {
 		t.Errorf("agent-mode error must surface DASH0_AUTH_TOKEN: %q", err.Error())
 	}
-	if !strings.Contains(err.Error(), "--oauth=false") {
-		t.Errorf("agent-mode error must surface the profile conversion path: %q", err.Error())
+	if strings.Contains(err.Error(), "--auth-token") {
+		t.Errorf("agent-mode error must not suggest a token on the command line: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "do not ask for the token in the conversation") {
+		t.Errorf("agent-mode error must keep the token out of the conversation: %q", err.Error())
 	}
 }
 
@@ -719,4 +722,37 @@ func assertAgentLoginHint(t *testing.T, msg, loginInstruction string) {
 	assert.Contains(t, msg, "DASH0_AUTH_TOKEN")
 	assert.NotContains(t, msg, "--auth-token auth_", "the hint must not put a token on the command line")
 	assert.NotContains(t, msg, "cannot run in agent mode")
+}
+
+// TestResolveOtlpCredentials_OAuthEmptyProfile_GetsTheOtlpHint checks that an
+// OTLP command on an OAuth profile that is not logged in names the static
+// token, which OTLP ingestion needs, and not `dash0 login`, which cannot help.
+func TestResolveOtlpCredentials_OAuthEmptyProfile_GetsTheOtlpHint(t *testing.T) {
+	os.Unsetenv("DASH0_AUTH_TOKEN")
+	ctx := profiles.WithConfiguration(context.Background(), testutil.ResolvedConfiguration(t, "test", profiles.Configuration{
+		ApiUrl:  "https://api.eu-west-1.aws.dash0.com",
+		OtlpUrl: "https://ingress.eu-west-1.aws.dash0.com",
+		OAuth:   &profiles.OAuthState{},
+	}))
+
+	_, _, err := ResolveOtlpCredentials(ctx, "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "OTLP ingestion does not accept OAuth access tokens")
+	assert.NotContains(t, err.Error(), "dash0 login")
+}
+
+// TestNewRawHTTPConfig_OAuthEmptyProfile_SaysNotLoggedIn checks that `dash0 api`
+// on an OAuth profile that is not logged in says so, instead of reporting an
+// expired session.
+func TestNewRawHTTPConfig_OAuthEmptyProfile_SaysNotLoggedIn(t *testing.T) {
+	os.Unsetenv("DASH0_AUTH_TOKEN")
+	ctx := profiles.WithConfiguration(context.Background(), testutil.ResolvedConfiguration(t, "test", profiles.Configuration{
+		ApiUrl: "https://api.eu-west-1.aws.dash0.com",
+		OAuth:  &profiles.OAuthState{},
+	}))
+
+	_, err := NewRawHTTPConfig(ctx, "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the active profile is OAuth-typed but not authenticated")
+	assert.NotContains(t, err.Error(), "expired")
 }

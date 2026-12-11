@@ -126,9 +126,8 @@ func ResolveOtlpCredentials(ctx context.Context, otlpUrl, authToken string) (str
 		finalAuthToken = authToken
 	}
 
-	if err := checkOAuthEmpty(ctx, cfg, finalAuthToken); err != nil {
-		return "", "", err
-	}
+	// The OTLP check comes first: OTLP ingestion needs a static token, so
+	// the `dash0 login` hint of checkOAuthEmpty would not help here.
 	if err := checkOAuthOnOtlp(ctx, cfg, finalAuthToken); err != nil {
 		return "", "", err
 	}
@@ -355,18 +354,15 @@ func checkOAuthOnOtlp(ctx context.Context, cfg *profiles.ResolvedConfiguration, 
 	selector := config.ProfileSelectorFromContext(ctx)
 	displayName := selector.Name
 
-	// OTLP-bound commands are routinely run from CI / agent contexts, so
-	// surface the static-token fallback (env var or `--auth-token`)
-	// front-and-center in both modes; the agent-mode branch additionally
-	// names the per-profile conversion command since `dash0 login` is
-	// off-limits there.
+	// A login does not help here, so both modes name the static-token
+	// fallback. The agent-mode hint keeps the token out of the conversation
+	// and the command line, as config.AgentLoginHint does.
 	if agentmode.Enabled {
 		return fmt.Errorf(
 			"OTLP ingestion does not accept OAuth access tokens; %s is OAuth-typed.\n"+
-				"Hint: Set DASH0_AUTH_TOKEN to a static `auth_*` token for this invocation, "+
-				"or convert the profile with `dash0 config profiles update %s --oauth=false --auth-token auth_<...> --force`.",
+				"Hint: Ask the user to set DASH0_AUTH_TOKEN to a static `auth_*` token in the environment the agent runs in; "+
+				"do not ask for the token in the conversation or pass it on the command line.",
 			config.ProfileDisplayName(displayName),
-			profileNameForUpdate(ctx, displayName),
 		)
 	}
 	return fmt.Errorf(

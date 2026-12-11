@@ -195,6 +195,7 @@ State machine:
 
 `--force` answers the static and missing-target prompts with yes.
 Where nobody can answer a prompt, because stdin is not a terminal or agent mode is on, those two targets fail with a hint to re-run the same command with `--force`.
+The hint repeats the flags you passed, and for a static target says that `--force` discards the static token; in agent mode, it tells the agent to ask the user first.
 Agent mode never answers these prompts by itself, because converting a static profile discards its token.
 
 The command needs no terminal, because the login completes in the browser.
@@ -202,6 +203,7 @@ When an AI coding agent needs you to log in, it asks you to run `dash0 login`; i
 The command prints the URL it opens on stderr, and never prints a token.
 
 Declining the login on the consent page ends the command at once with `the login was declined in the browser; nothing was changed`.
+When Dash0 refuses the login, the error is `the login was not authorized: <reason>; nothing was changed` instead.
 The profile keeps its earlier tokens, if it had any.
 In agent mode, the hint tells the agent not to run `dash0 login` again unless the user asks for it.
 
@@ -3623,11 +3625,13 @@ They all require `otlp-url` and `auth-token` (not `api-url`).
 
 > [!IMPORTANT]
 > The Dash0 OTLP ingress does not accept OAuth access tokens — it only honors static `auth_*` tokens.
-> Send commands running against an OAuth-typed profile fail upfront with a clear error instead of producing a generic 401 from the server.
+> Send commands running against an OAuth-typed profile, logged in or not, fail upfront with a clear error instead of producing a generic 401 from the server.
 > Workarounds, in order of least-invasive:
 > 1. Pass `--auth-token auth_<...>` for the single invocation.
 > 2. Set `DASH0_AUTH_TOKEN=auth_<...>` in the environment (shadows the profile for any one command).
 > 3. Convert the profile to a static token with `dash0 config profiles update <name> --oauth=false --auth-token auth_<...> --force`.
+>
+> In agent mode, the error asks the user to set `DASH0_AUTH_TOKEN` in the environment the agent runs in, so the token stays out of the conversation and the command line.
 
 ### `logs send`
 

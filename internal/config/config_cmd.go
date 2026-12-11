@@ -482,9 +482,9 @@ are mutually exclusive.`,
 
 			// Confirmation prompts for destructive transitions.
 			// In agent mode the default ConfirmDestructiveOperation skip would
-			// silently discard credentials and wedge the profile, because
-			// `dash0 login` refuses to run in agent mode to recover it.
-			// Require an explicit --force for these transitions in agent mode.
+			// silently discard credentials, and only the user can log in again
+			// in the browser to recover. Require an explicit --force for these
+			// transitions in agent mode.
 			if oauthChanged && !currentlyOAuth && targetOAuth {
 				// Static -> OAuth-empty. Confirm only when there is a token to
 				// destroy.
