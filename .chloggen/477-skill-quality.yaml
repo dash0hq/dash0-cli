@@ -1,0 +1,9 @@
+change_type: enhancement
+component: skill
+note: "The dash0-cli Agent Skill (`dash0 skill show`, `dash0 skill install`) gives agents working references instead of dead links, and corrects what it says about deletes and deep links"
+issues: [477]
+subtext: |
+  Asset topics such as `dash0 skill show views` now describe their own kind, including the identifier `create` and `apply` upsert it by, instead of a table of every kind.
+  A reference to content in another topic names the `dash0 skill show <topic>` call that has it.
+  `delete` without `--force` exits 0 for a missing dashboard, check rule, view, spam filter, time series aggregation, sampling rule, or dataset, and `metrics instant` prints a Dash0 deep link; the skill now says so.
+change_logs: []

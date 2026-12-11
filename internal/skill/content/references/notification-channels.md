@@ -2,6 +2,22 @@
 
 # notification-channels
 
+### Quick reference
+
+| Asset type | Command | Notes |
+|------------|---------|-------|
+| Notification channels | `dash0 notification-channels <subcommand>` | Organization-level (no `--dataset`) |
+
+The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+
+### Identifier
+
+`create` and `apply` read the identifier below to decide whether a document creates or updates an asset, and `apply --since` deletes by it.
+
+| Kind | Identifier field | Notes |
+|------|------------------|-------|
+| `Dash0NotificationChannel` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Organization-level. Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`) |
+
 ### `notification-channels list` (experimental)
 
 List all notification channels in the organization.
@@ -66,7 +82,7 @@ spec:
 ### `notification-channels create` (experimental)
 
 Create a notification channel from a YAML or JSON definition file.
-The channel is created or replaced by PUT, following the [routing rule](#routing-rule).
+The channel is created or replaced by PUT, following the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`).
 A definition without `dash0.com/origin` gets an inferred origin, so creating it again updates the same channel.
 A definition carrying a non-empty `spec.routing.assets` triggers a warning: the field is API-managed (a server-derived back-reference) and ignored on write, and existing bindings are unaffected.
 Bind check rules via their `dash0.com/notification-channel-ids` annotation, and synthetic checks via their `spec.notifications.channels`.
@@ -139,3 +155,29 @@ Notification channel deleted (id: <id>).
 ```
 
 Aliases: `remove`
+
+Notification channel (organization-level, no `--dataset`):
+
+```yaml
+apiVersion: dash0.com/v1alpha1
+kind: Dash0NotificationChannel
+metadata:
+  name: Slack Alerts
+  labels:
+    dash0.com/origin: dash0-cli_slack-alerts
+spec:
+  type: slack
+  config:
+    url: https://hooks.slack.com/services/T00/B00/XXX
+  # Optional routing conditions. Each top-level list item is an OR group; conditions within a
+  # group are combined with AND.
+  routing:
+    filters:
+      - - key: deployment.environment.name
+          operator: is
+          value: production
+    # spec.routing.assets is API-managed and must not be set here: the API derives it from the
+    # check rules and synthetic checks bound to this channel, and ignores it on write. Bind a
+    # check rule via its dash0.com/notification-channel-ids annotation, or a synthetic check via
+    # its spec.notifications.channels.
+```

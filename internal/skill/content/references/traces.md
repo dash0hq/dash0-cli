@@ -7,7 +7,7 @@
 Retrieve all spans belonging to a trace from Dash0.
 Requires `api-url` and `auth-token`.
 
-`traces get` always disables [adaptive sampling](https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#precision-mode-adaptive-sampling) so every span in the trace is returned.
+`traces get` always disables adaptive sampling (see "Precision mode (adaptive sampling)" in `dash0 skill show`) so every span in the trace is returned.
 The command does not accept the `--precision` flag.
 
 ```bash
@@ -19,7 +19,7 @@ _For the exact, always-current flag list, run `dash0 --agent-mode traces get --h
 The `<trace-id>` argument must be 32 hex characters.
 
 In table format, spans are displayed as a hierarchical tree with child spans indented under their parents.
-A link that opens the same trace in the Dash0 traces explorer is emitted alongside the results — see [explorer deep links](https://github.com/dash0hq/dash0-cli/blob/main/docs/commands.md#explorer-deep-links).
+A link that opens the same trace in the Dash0 traces explorer is emitted alongside the results — see explorer deep links (see "Explorer deep links" in `dash0 skill show`).
 
 Get all spans in a trace:
 
