@@ -231,8 +231,10 @@ Log in to a Dash0 region different from the active profile:
 dash0 login --profile eu --api-url https://api.eu-west-1.aws.dash0.com
 ```
 
-The OAuth client registration (RFC 7591) is cached per API URL in `~/.dash0/oauth-clients.json`, so re-running `login` against the same Dash0 region does not re-register a new client every time.
-The cache is invalidated automatically when the server reports `invalid_client` during token exchange.
+The first `login` against an API URL registers an OAuth client for the CLI ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)) and caches it in `~/.dash0/oauth-clients.json`.
+Later logins against the same API URL reuse that client, also when the callback listener gets another port, because Dash0 accepts any port for a callback on `127.0.0.1` ([RFC 8252, section 7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)).
+A login that you decline or abort in the browser also keeps the client for the next login.
+Before it opens the browser, `login` checks that Dash0 still accepts the cached client, and registers a new one when Dash0 rejects it.
 
 OAuth access tokens are organization-scoped: each token is bound to whichever Dash0 organization the user picks during the browser consent step.
 Profiles for different organizations must each go through their own `dash0 login`.

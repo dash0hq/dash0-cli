@@ -737,13 +737,16 @@ func requirePKCEs256(meta *dash0api.OAuthAuthorizationServerMetadata) error {
 	return errors.New("the authorization server does not advertise S256 PKCE support, which dash0 requires")
 }
 
-// ensureRegisteredClient returns a DCR cache record for apiURL, registering
-// a fresh client when there is no cached entry or when the cached entry's
-// redirect URI does not match the listener we just bound.
+// ensureRegisteredClient returns a DCR cache record for apiURL. It reuses
+// the cached client when its redirect URI differs from the listener we
+// just bound at most in the loopback port, and the authorization server
+// still accepts it; otherwise it registers a fresh client.
 func ensureRegisteredClient(ctx context.Context, oauthClient dash0api.OAuthClient, apiURL, redirectURI string) (profiles.OAuthClientRecord, error) {
 	store, storeErr := profiles.NewOAuthClientStore()
 	if storeErr == nil {
-		if rec, ok, err := store.Get(apiURL); err == nil && ok && rec.RedirectURI == redirectURI {
+		if rec, ok, err := store.Get(apiURL); err == nil && ok &&
+			sameLoopbackRedirect(rec.RedirectURI, redirectURI) &&
+			authorizationServerAcceptsClient(ctx, oauthClient, rec.ClientID, redirectURI) {
 			return rec, nil
 		}
 	}

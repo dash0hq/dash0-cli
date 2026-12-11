@@ -60,6 +60,19 @@ type fakeOAuthServer struct {
 	// 400, the way a real AS does; only the assertion is lifted, for the
 	// one test whose point is that no client_id goes out.
 	revokeAllowMissingClientID atomic.Bool
+
+	// registerCount counts dynamic client registrations, and
+	// registeredClients holds the client IDs they returned. handleAuthorize
+	// rejects any other client_id with a 400, as the Dash0 AS does.
+	registerCount     atomic.Int32
+	registeredMu      sync.Mutex
+	registeredClients map[string]bool
+}
+
+func (f *fakeOAuthServer) isRegistered(clientID string) bool {
+	f.registeredMu.Lock()
+	defer f.registeredMu.Unlock()
+	return f.registeredClients[clientID]
 }
 
 func newFakeOAuthServer(t *testing.T) *fakeOAuthServer {
@@ -115,6 +128,13 @@ func (f *fakeOAuthServer) handleRegister(w http.ResponseWriter, r *http.Request)
 	body, _ := io.ReadAll(r.Body)
 	var req map[string]any
 	_ = json.Unmarshal(body, &req)
+	f.registerCount.Add(1)
+	f.registeredMu.Lock()
+	if f.registeredClients == nil {
+		f.registeredClients = make(map[string]bool)
+	}
+	f.registeredClients[f.clientID] = true
+	f.registeredMu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -133,6 +153,12 @@ func (f *fakeOAuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request
 	redirect := q.Get("redirect_uri")
 	state := q.Get("state")
 	require.NotEmpty(f.t, redirect, "authorize requires redirect_uri")
+	if !f.isRegistered(q.Get("client_id")) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":400,"message":"Bad Request: The client_id does not match any registered client."}}`))
+		return
+	}
 
 	// Validate PKCE: the CLI must send a non-empty code_challenge with
 	// S256 method. Store the challenge so handleToken can verify the
@@ -1174,4 +1200,82 @@ func TestRunLogin_ExpiresInCappedAt24h(t *testing.T) {
 		"persisted ExpiresAt %s exceeds 24h cap from %s", persisted, before)
 	assert.True(t, persisted.After(minAllowed),
 		"persisted ExpiresAt %s is suspiciously short (< 23h after %s)", persisted, before)
+}
+
+// TestRunLogin_ReusesCachedClientAcrossPorts asserts that a second login
+// against the same API URL reuses the cached client, although the callback
+// listener binds a different ephemeral port each time.
+func TestRunLogin_ReusesCachedClientAcrossPorts(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "reuse-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+
+	for range 2 {
+		restore := driveBrowserOnce(t)
+		err := runLogin(context.Background(), loginOptions{
+			ProfileName: "reuse-prof",
+			Timeout:     5 * time.Second,
+		})
+		restore()
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, int32(1), server.registerCount.Load(), "the second login must reuse the cached client")
+}
+
+// TestRunLogin_CachedClientRejected_ReRegisters asserts that a cached client
+// the authorization server no longer knows is replaced before the browser
+// opens, instead of sending the user to an error page while the CLI waits
+// for a callback that never comes.
+func TestRunLogin_CachedClientRejected_ReRegisters(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "stale-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+	clientStore, err := profiles.NewOAuthClientStore()
+	require.NoError(t, err)
+	require.NoError(t, clientStore.Put(server.URL(), profiles.OAuthClientRecord{
+		ClientID:    "client-unknown-to-server",
+		RedirectURI: "http://127.0.0.1:1/callback",
+	}))
+
+	defer driveBrowserOnce(t)()
+
+	err = runLogin(context.Background(), loginOptions{
+		ProfileName: "stale-prof",
+		Timeout:     5 * time.Second,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(1), server.registerCount.Load())
+	rec, ok, err := clientStore.Get(server.URL())
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "client-fake-1234", rec.ClientID)
+	active, err := store.GetActiveProfile()
+	require.NoError(t, err)
+	assert.Equal(t, "client-fake-1234", active.Configuration.OAuth.ClientID)
 }
