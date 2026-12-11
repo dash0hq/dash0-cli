@@ -54,12 +54,26 @@ type fakeOAuthServer struct {
 	tokenErrorCode     atomic.Value // string -- 400 with this OAuth error code
 	tokenOmitRefresh   atomic.Bool  // 200 OK with access_token but no refresh_token
 	tokenExpiresIn     atomic.Int64 // when > 0, overrides the 3600s default expires_in
+	beforeAuthorize    atomic.Value // func(*http.Request) -- runs first in handleAuthorize, e.g. to stall it
 
 	// revokeAllowMissingClientID stops handleRevoke from failing the test
 	// when a revoke arrives without a client_id. The handler still answers
 	// 400, the way a real AS does; only the assertion is lifted, for the
 	// one test whose point is that no client_id goes out.
 	revokeAllowMissingClientID atomic.Bool
+
+	// registerCount counts dynamic client registrations, and
+	// registeredClients holds the client IDs they returned. handleAuthorize
+	// rejects any other client_id with a 400, as the Dash0 AS does.
+	registerCount     atomic.Int32
+	registeredMu      sync.Mutex
+	registeredClients map[string]bool
+}
+
+func (f *fakeOAuthServer) isRegistered(clientID string) bool {
+	f.registeredMu.Lock()
+	defer f.registeredMu.Unlock()
+	return f.registeredClients[clientID]
 }
 
 func newFakeOAuthServer(t *testing.T) *fakeOAuthServer {
@@ -115,6 +129,13 @@ func (f *fakeOAuthServer) handleRegister(w http.ResponseWriter, r *http.Request)
 	body, _ := io.ReadAll(r.Body)
 	var req map[string]any
 	_ = json.Unmarshal(body, &req)
+	f.registerCount.Add(1)
+	f.registeredMu.Lock()
+	if f.registeredClients == nil {
+		f.registeredClients = make(map[string]bool)
+	}
+	f.registeredClients[f.clientID] = true
+	f.registeredMu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -129,10 +150,19 @@ func (f *fakeOAuthServer) handleRegister(w http.ResponseWriter, r *http.Request)
 }
 
 func (f *fakeOAuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
+	if hook, _ := f.beforeAuthorize.Load().(func(*http.Request)); hook != nil {
+		hook(r)
+	}
 	q := r.URL.Query()
 	redirect := q.Get("redirect_uri")
 	state := q.Get("state")
 	require.NotEmpty(f.t, redirect, "authorize requires redirect_uri")
+	if !f.isRegistered(q.Get("client_id")) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":400,"message":"Bad Request: The client_id does not match any registered client."}}`))
+		return
+	}
 
 	// Validate PKCE: the CLI must send a non-empty code_challenge with
 	// S256 method. Store the challenge so handleToken can verify the
@@ -1174,4 +1204,161 @@ func TestRunLogin_ExpiresInCappedAt24h(t *testing.T) {
 		"persisted ExpiresAt %s exceeds 24h cap from %s", persisted, before)
 	assert.True(t, persisted.After(minAllowed),
 		"persisted ExpiresAt %s is suspiciously short (< 23h after %s)", persisted, before)
+}
+
+// TestRunLogin_ReusesCachedClientAcrossPorts asserts that a second login
+// against the same API URL reuses the cached client, although the callback
+// listener binds a different ephemeral port each time.
+func TestRunLogin_ReusesCachedClientAcrossPorts(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "reuse-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+
+	for range 2 {
+		restore := driveBrowserOnce(t)
+		err := runLogin(context.Background(), loginOptions{
+			ProfileName: "reuse-prof",
+			Timeout:     5 * time.Second,
+		})
+		restore()
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, int32(1), server.registerCount.Load(), "the second login must reuse the cached client")
+}
+
+// TestRunLogin_CachedClientRejected_ReRegisters asserts that a cached client
+// the authorization server no longer knows is replaced before the browser
+// opens, instead of sending the user to an error page while the CLI waits
+// for a callback that never comes.
+func TestRunLogin_CachedClientRejected_ReRegisters(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "stale-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+	clientStore, err := profiles.NewOAuthClientStore()
+	require.NoError(t, err)
+	require.NoError(t, clientStore.Put(server.URL(), profiles.OAuthClientRecord{
+		ClientID:    "client-unknown-to-server",
+		RedirectURI: "http://127.0.0.1:1/callback",
+	}))
+
+	defer driveBrowserOnce(t)()
+
+	err = runLogin(context.Background(), loginOptions{
+		ProfileName: "stale-prof",
+		Timeout:     5 * time.Second,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(1), server.registerCount.Load())
+	rec, ok, err := clientStore.Get(server.URL())
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "client-fake-1234", rec.ClientID)
+	active, err := store.GetActiveProfile()
+	require.NoError(t, err)
+	assert.Equal(t, "client-fake-1234", active.Configuration.OAuth.ClientID)
+}
+
+// seedStalledClientCheck prepares a login whose cached client check never
+// gets an answer: the profile is OAuth-empty, the DCR cache holds a client
+// for the server, and the authorize endpoint runs onAuthorize and then waits
+// until the CLI gives up on the request. The returned counter counts how
+// often the browser was opened.
+func seedStalledClientCheck(t *testing.T, server *fakeOAuthServer, onAuthorize func()) *atomic.Int32 {
+	t.Helper()
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "stall-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+	clientStore, err := profiles.NewOAuthClientStore()
+	require.NoError(t, err)
+	require.NoError(t, clientStore.Put(server.URL(), profiles.OAuthClientRecord{
+		ClientID:    "client-cached",
+		RedirectURI: "http://127.0.0.1:1/callback",
+	}))
+	server.beforeAuthorize.Store(func(r *http.Request) {
+		onAuthorize()
+		<-r.Context().Done()
+	})
+
+	var browserOpens atomic.Int32
+	prev := browserOpenForTest
+	browserOpenForTest = func(string) error {
+		browserOpens.Add(1)
+		return nil
+	}
+	t.Cleanup(func() { browserOpenForTest = prev })
+	return &browserOpens
+}
+
+// TestRunLogin_CancelDuringClientCheck_DoesNotOpenBrowser asserts that
+// Ctrl-C while the cached client is being checked ends the login before the
+// browser opens.
+func TestRunLogin_CancelDuringClientCheck_DoesNotOpenBrowser(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	browserOpens := seedStalledClientCheck(t, server, cancel)
+
+	err := runLogin(ctx, loginOptions{ProfileName: "stall-prof", Timeout: 5 * time.Second})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "login aborted")
+	assert.Equal(t, int32(0), browserOpens.Load(), "the browser must not open after Ctrl-C")
+	assert.Equal(t, int32(0), server.registerCount.Load(), "an aborted check must not register a client")
+}
+
+// TestRunLogin_ClientCheckEndsWithLoginBudget asserts that the cached client
+// check never runs past --timeout, and that a login whose budget ran out
+// during the check fails without opening the browser.
+func TestRunLogin_ClientCheckEndsWithLoginBudget(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	browserOpens := seedStalledClientCheck(t, server, func() {})
+
+	start := time.Now()
+	err := runLogin(context.Background(), loginOptions{ProfileName: "stall-prof", Timeout: 300 * time.Millisecond})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out waiting for the OAuth callback")
+	assert.Less(t, time.Since(start), cachedClientCheckTimeout, "the check must end with the login budget, not after its own timeout")
+	assert.Equal(t, int32(0), browserOpens.Load(), "the browser must not open after the login budget ran out")
+	assert.Equal(t, int32(0), server.registerCount.Load(), "a check that ran out of time must not register a client")
 }

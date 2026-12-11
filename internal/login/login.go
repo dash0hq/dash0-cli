@@ -364,8 +364,14 @@ func obtainAuthorizationCode(
 
 	redirectURI := listener.RedirectURI()
 
-	entry, err := ensureRegisteredClient(ctx, oauthClient, target.APIURL, redirectURI)
+	entry, err := ensureRegisteredClient(ctx, budget.Deadline, oauthClient, target.APIURL, redirectURI)
 	if err != nil {
+		switch {
+		case ctx.Err() != nil:
+			return nil, nil, errors.New("login aborted")
+		case !time.Now().Before(budget.Deadline):
+			return nil, nil, callbackTimeoutError(target)
+		}
 		return nil, nil, err
 	}
 
@@ -395,11 +401,7 @@ func obtainAuthorizationCode(
 	result, err := listener.Wait(waitCtx)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			displayName := ""
-			if target.PassedExplicit {
-				displayName = target.Name
-			}
-			return nil, nil, fmt.Errorf("timed out waiting for the OAuth callback; re-run `dash0 login%s` to try again", config.ProfileFlagFragment(displayName))
+			return nil, nil, callbackTimeoutError(target)
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, nil, errors.New("login aborted")
@@ -418,6 +420,16 @@ func obtainAuthorizationCode(
 		ClientID:     entry.ClientID,
 		RedirectURI:  redirectURI,
 	}, listener, nil
+}
+
+// callbackTimeoutError is the error for a login whose budget ran out before
+// the browser callback arrived.
+func callbackTimeoutError(target *loginTarget) error {
+	displayName := ""
+	if target.PassedExplicit {
+		displayName = target.Name
+	}
+	return fmt.Errorf("timed out waiting for the OAuth callback; re-run `dash0 login%s` to try again", config.ProfileFlagFragment(displayName))
 }
 
 // validateCallbackResult enforces the post-callback invariants documented
@@ -750,14 +762,28 @@ func requirePKCEs256(meta *dash0api.OAuthAuthorizationServerMetadata) error {
 	return errors.New("the authorization server does not advertise S256 PKCE support, which dash0 requires")
 }
 
-// ensureRegisteredClient returns a DCR cache record for apiURL, registering
-// a fresh client when there is no cached entry or when the cached entry's
-// redirect URI does not match the listener we just bound.
-func ensureRegisteredClient(ctx context.Context, oauthClient dash0api.OAuthClient, apiURL, redirectURI string) (profiles.OAuthClientRecord, error) {
+// ensureRegisteredClient returns a DCR cache record for apiURL. It reuses
+// the cached client when its redirect URI differs from the listener we
+// just bound at most in the loopback port, and the authorization server
+// still accepts it; otherwise it registers a fresh client.
+//
+// The check of the cached client ends at deadline, the end of the login
+// budget, so it never delays the browser past the time the login has.
+// When ctx is canceled or the deadline passes during the check, the error
+// is the context error, and no client is registered.
+func ensureRegisteredClient(ctx context.Context, deadline time.Time, oauthClient dash0api.OAuthClient, apiURL, redirectURI string) (profiles.OAuthClientRecord, error) {
 	store, storeErr := profiles.NewOAuthClientStore()
 	if storeErr == nil {
-		if rec, ok, err := store.Get(apiURL); err == nil && ok && rec.RedirectURI == redirectURI {
-			return rec, nil
+		if rec, ok, err := store.Get(apiURL); err == nil && ok && sameLoopbackRedirect(rec.RedirectURI, redirectURI) {
+			checkCtx, cancel := context.WithDeadline(ctx, deadline)
+			accepted, err := authorizationServerAcceptsClient(checkCtx, oauthClient, rec.ClientID, redirectURI)
+			cancel()
+			if err != nil {
+				return profiles.OAuthClientRecord{}, err
+			}
+			if accepted {
+				return rec, nil
+			}
 		}
 	}
 
