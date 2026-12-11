@@ -8,7 +8,7 @@
 |------------|---------|-------|
 | Datasets | `dash0 --experimental datasets <subcommand>` | Organization-level (no `--dataset`). Experimental. `create` and `apply` need a slug in `metadata.labels["dash0.com/id"]` or `spec.slug`. Deleting a dataset keeps its dashboards, check rules, synthetic checks, and views for 30 days; see [`datasets delete`](#datasets-delete-experimental) |
 
-The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+The `list`, `get`, `create`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
 
 ### Identifier
 

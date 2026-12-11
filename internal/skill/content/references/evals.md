@@ -8,7 +8,7 @@
 |------------|---------|-------|
 | Evals | `dash0 --experimental evals <subcommand>` | Experimental. Dataset-scoped generative AI evaluations; `kind: Dash0GenerativeAiEvaluation`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`). See [Eval documents](#eval-documents-experimental) |
 
-The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+The `list`, `get`, `create`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
 
 ### Identifier
 

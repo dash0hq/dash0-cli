@@ -8,7 +8,7 @@
 |------------|---------|-------|
 | AWS log-group policies | `dash0 --experimental aws-log-group-policies <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has at most one policy, addressed by the integration id. `update` creates or replaces it. `delete` keeps forwarding the matched log groups unless `--remove-forwarding` is given |
 
-The `get`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+The `get`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
 
 ### Identifier
 

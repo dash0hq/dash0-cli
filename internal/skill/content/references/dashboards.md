@@ -8,7 +8,7 @@
 |------------|---------|-------|
 | Dashboards | `dash0 dashboards <subcommand>` | `create` also accepts PersesDashboard CRD files, and the same dashboard document with `kind: EphemeralDashboard` and a `spec.ttl`. Also has the experimental `preview`; see [Ephemeral dashboards](#ephemeral-dashboards-experimental) |
 
-The `list`, `get`, `create`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+The `list`, `get`, `create`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
 
 ### Identifier
 

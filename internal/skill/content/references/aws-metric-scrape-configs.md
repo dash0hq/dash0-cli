@@ -8,7 +8,7 @@
 |------------|---------|-------|
 | AWS metric scrape configs | `dash0 --experimental aws-metric-scrape-configs <subcommand>` | Organization-level (no `--dataset`). Experimental. Only `get`, `update`, and `delete`: each AWS integration has exactly one config, addressed by the integration id, so there is no `list` or `create`. `delete` clears the config and keeps the integration |
 
-The `get`, `update`, and `delete` subcommands, output formats, and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`.
+The `get`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
 
 ### Identifier
 
