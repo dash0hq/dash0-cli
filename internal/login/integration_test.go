@@ -54,6 +54,7 @@ type fakeOAuthServer struct {
 	tokenErrorCode     atomic.Value // string -- 400 with this OAuth error code
 	tokenOmitRefresh   atomic.Bool  // 200 OK with access_token but no refresh_token
 	tokenExpiresIn     atomic.Int64 // when > 0, overrides the 3600s default expires_in
+	beforeAuthorize    atomic.Value // func(*http.Request) -- runs first in handleAuthorize, e.g. to stall it
 
 	// revokeAllowMissingClientID stops handleRevoke from failing the test
 	// when a revoke arrives without a client_id. The handler still answers
@@ -149,6 +150,9 @@ func (f *fakeOAuthServer) handleRegister(w http.ResponseWriter, r *http.Request)
 }
 
 func (f *fakeOAuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
+	if hook, _ := f.beforeAuthorize.Load().(func(*http.Request)); hook != nil {
+		hook(r)
+	}
 	q := r.URL.Query()
 	redirect := q.Get("redirect_uri")
 	state := q.Get("state")
@@ -1278,4 +1282,83 @@ func TestRunLogin_CachedClientRejected_ReRegisters(t *testing.T) {
 	active, err := store.GetActiveProfile()
 	require.NoError(t, err)
 	assert.Equal(t, "client-fake-1234", active.Configuration.OAuth.ClientID)
+}
+
+// seedStalledClientCheck prepares a login whose cached client check never
+// gets an answer: the profile is OAuth-empty, the DCR cache holds a client
+// for the server, and the authorize endpoint runs onAuthorize and then waits
+// until the CLI gives up on the request. The returned counter counts how
+// often the browser was opened.
+func seedStalledClientCheck(t *testing.T, server *fakeOAuthServer, onAuthorize func()) *atomic.Int32 {
+	t.Helper()
+	store, err := profiles.NewStore()
+	require.NoError(t, err)
+	require.NoError(t, store.AddProfile(profiles.Profile{
+		Name: "stall-prof",
+		Configuration: profiles.Configuration{
+			ApiUrl: server.URL(),
+			OAuth:  &profiles.OAuthState{},
+		},
+	}))
+	clientStore, err := profiles.NewOAuthClientStore()
+	require.NoError(t, err)
+	require.NoError(t, clientStore.Put(server.URL(), profiles.OAuthClientRecord{
+		ClientID:    "client-cached",
+		RedirectURI: "http://127.0.0.1:1/callback",
+	}))
+	server.beforeAuthorize.Store(func(r *http.Request) {
+		onAuthorize()
+		<-r.Context().Done()
+	})
+
+	var browserOpens atomic.Int32
+	prev := browserOpenForTest
+	browserOpenForTest = func(string) error {
+		browserOpens.Add(1)
+		return nil
+	}
+	t.Cleanup(func() { browserOpenForTest = prev })
+	return &browserOpens
+}
+
+// TestRunLogin_CancelDuringClientCheck_DoesNotOpenBrowser asserts that
+// Ctrl-C while the cached client is being checked ends the login before the
+// browser opens.
+func TestRunLogin_CancelDuringClientCheck_DoesNotOpenBrowser(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	browserOpens := seedStalledClientCheck(t, server, cancel)
+
+	err := runLogin(ctx, loginOptions{ProfileName: "stall-prof", Timeout: 5 * time.Second})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "login aborted")
+	assert.Equal(t, int32(0), browserOpens.Load(), "the browser must not open after Ctrl-C")
+	assert.Equal(t, int32(0), server.registerCount.Load(), "an aborted check must not register a client")
+}
+
+// TestRunLogin_ClientCheckEndsWithLoginBudget asserts that the cached client
+// check never runs past --timeout, and that a login whose budget ran out
+// during the check fails without opening the browser.
+func TestRunLogin_ClientCheckEndsWithLoginBudget(t *testing.T) {
+	forceInteractive(t)
+	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	browserOpens := seedStalledClientCheck(t, server, func() {})
+
+	start := time.Now()
+	err := runLogin(context.Background(), loginOptions{ProfileName: "stall-prof", Timeout: 300 * time.Millisecond})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out waiting for the OAuth callback")
+	assert.Less(t, time.Since(start), cachedClientCheckTimeout, "the check must end with the login budget, not after its own timeout")
+	assert.Equal(t, int32(0), browserOpens.Load(), "the browser must not open after the login budget ran out")
+	assert.Equal(t, int32(0), server.registerCount.Load(), "a check that ran out of time must not register a client")
 }
