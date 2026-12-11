@@ -56,17 +56,33 @@ func ProfileDisplayName(profileName string) string {
 // OAuthAuthenticateHint returns the follow-up hint printed after marking a
 // profile as OAuth via `profiles create --oauth` or `profiles update
 // --oauth`. In human mode it points at `dash0 login`. In agent mode it
-// points at the escape hatches that an agent can actually execute
-// (`DASH0_AUTH_TOKEN` or `profiles update --oauth=false --auth-token ...
-// --force`), because `dash0 login` itself refuses to run in agent mode.
+// tells the agent to hand the login to the user (see AgentLoginHint).
 func OAuthAuthenticateHint(profileName string) string {
+	fragment := FlagFragmentIfNotActive(profileName)
 	if agentmode.Enabled {
-		return fmt.Sprintf(
-			"Hint: `dash0 login` cannot run in agent mode. Set DASH0_AUTH_TOKEN to a static `auth_*` token, or convert back to a static profile with `dash0 config profiles update %s --oauth=false --auth-token auth_<...> --force`.",
-			profileName,
-		)
+		return "Hint: " + AgentLoginHint(fragment)
 	}
-	return fmt.Sprintf("Hint: Run `dash0 login%s` to authenticate.", FlagFragmentIfNotActive(profileName))
+	return fmt.Sprintf("Hint: Run `dash0 login%s` to authenticate.", fragment)
+}
+
+// AgentLoginHint returns the recovery hint for an agent whose profile needs
+// an OAuth login. The login happens in the user's browser, so the agent
+// hands it to the user: in Claude Code, the user types `! dash0 login` in the
+// prompt, which runs it in the agent's session. The static-token route comes
+// second and keeps the token out of the conversation and the command line,
+// where it would end up in the transcript and the shell history.
+//
+// profileFragment is the " --profile X" fragment to splice into the command,
+// or "" for the active profile.
+func AgentLoginHint(profileFragment string) string {
+	login := "dash0 login" + profileFragment
+	ask := fmt.Sprintf("Ask the user to run `%s` in their terminal", login)
+	if agentmode.Detected == "claude-code" {
+		ask = fmt.Sprintf("Ask the user to type `! %s` in the Claude Code prompt", login)
+	}
+	return ask + ", which opens their browser to log in. " +
+		"To use a static `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; " +
+		"do not ask for the token in the conversation or pass it on the command line."
 }
 
 // ProfileFlagFragment returns the " --profile X" fragment to splice into a

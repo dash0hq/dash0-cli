@@ -1,7 +1,7 @@
 # Dash0 CLI
 
 A command-line interface designed for humans, agentic AIs and CI/CD to interact with the [Dash0](https://www.dash0.com) observability platform.
-Humans authenticate interactively via OAuth 2.0 with `dash0 login`; CI/CD and agent workflows use static auth tokens — see the [quick start](#quick-start).
+Humans authenticate interactively via OAuth 2.0 with `dash0 login`, also when an AI coding agent works in their session; CI/CD workflows use static auth tokens — see the [quick start](#quick-start).
 
 ## An ergonomic CLI for agentic AI
 

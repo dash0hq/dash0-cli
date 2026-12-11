@@ -43,8 +43,7 @@ type configShowJSON struct {
 // configShowOAuth is the JSON-serializable representation of the OAuth state
 // attached to a profile, when present. The Hint field is populated for
 // OAuth-empty profiles so an agent inspecting the JSON output can discover
-// how to recover (the human-targeted `Run \`dash0 login\`` hint is
-// unrunnable in agent mode).
+// how to recover: hand `dash0 login` to the user (see AgentLoginHint).
 type configShowOAuth struct {
 	ClientID      string `json:"clientId,omitempty"`
 	ExpiresAt     string `json:"expiresAt,omitempty"`
@@ -181,15 +180,10 @@ The --config-dir flag or the DASH0_CONFIG_DIR environment variable changes the c
 						o.ClientID = config.OAuth.ClientID
 						o.ExpiresAt = config.OAuth.ExpiresAt.UTC().Format(time.RFC3339)
 					} else {
-						// OAuth-empty: emit an agent-friendly hint that
-						// names a usable recovery path (`dash0 login` is
-						// unrunnable in agent mode). `profiles update`
-						// takes the name as a POSITIONAL arg — splice the
-						// bare name, not a `--profile X` fragment.
-						o.Hint = fmt.Sprintf(
-							"set DASH0_AUTH_TOKEN to a static `auth_*` token, or convert the profile with `dash0 config profiles update %s --oauth=false --auth-token auth_<...> --force`",
-							profileName,
-						)
+						// OAuth-empty: emit an agent-friendly hint, since
+						// an agent reading this JSON cannot complete the
+						// browser login itself.
+						o.Hint = AgentLoginHint(FlagFragmentIfNotActive(profileName))
 					}
 					result.OAuth = o
 				}
