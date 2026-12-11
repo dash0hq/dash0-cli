@@ -63,9 +63,12 @@ func parseLoopbackRedirect(uri string) (*url.URL, bool) {
 // authorization server answers an unknown client there with invalid_grant,
 // not invalid_client.
 //
-// Only a 4xx answer counts as a rejection. A network error or a 5xx keeps
-// the cached client, because registering a new one would most likely fail
-// the same way and, if it did not, leave another client behind.
+// Only a 400 counts as a rejection: the Dash0 authorization server answers
+// an unknown client and a redirect URI it does not accept with 400. Any
+// other answer keeps the cached client, a network error included: a 401,
+// 403, 408, or 429 can come from a rate limit, a proxy, or a gateway and
+// says nothing about the client, and registering a new client then would
+// leave another one behind, or fail the same way.
 //
 // The check costs one pending authorization request on the server, which
 // expires unused after a few minutes.
@@ -106,5 +109,5 @@ func authorizationServerAcceptsClient(ctx context.Context, oauthClient dash0api.
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	return resp.StatusCode < 400 || resp.StatusCode >= 500
+	return resp.StatusCode != http.StatusBadRequest
 }

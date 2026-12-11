@@ -1,9 +1,15 @@
 package login
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSameLoopbackRedirect(t *testing.T) {
@@ -29,4 +35,59 @@ func TestSameLoopbackRedirect(t *testing.T) {
 			assert.Equal(t, tt.want, sameLoopbackRedirect(tt.registered, tt.requested))
 		})
 	}
+}
+
+func newTestOAuthClient(t *testing.T, apiURL string) dash0api.OAuthClient {
+	t.Helper()
+	c, err := dash0api.NewOAuthClient(dash0api.WithApiUrl(apiURL))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	return c
+}
+
+func TestAuthorizationServerAcceptsClient_StatusCodes(t *testing.T) {
+	tests := []struct {
+		status int
+		want   bool
+	}{
+		{http.StatusFound, true},
+		{http.StatusOK, true},
+		{http.StatusBadRequest, false},
+		{http.StatusUnauthorized, true},
+		{http.StatusForbidden, true},
+		{http.StatusNotFound, true},
+		{http.StatusRequestTimeout, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusServiceUnavailable, true},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				assert.Equal(t, "client-1", r.URL.Query().Get("client_id"))
+				assert.Equal(t, "http://127.0.0.1:1234/callback", r.URL.Query().Get("redirect_uri"))
+				if tt.status == http.StatusFound {
+					// A followed redirect would come back here and count twice.
+					http.Redirect(w, r, "/login", http.StatusFound)
+					return
+				}
+				w.WriteHeader(tt.status)
+			}))
+			defer server.Close()
+
+			got := authorizationServerAcceptsClient(context.Background(), newTestOAuthClient(t, server.URL), "client-1", "http://127.0.0.1:1234/callback")
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, int32(1), requests.Load(), "the check must send one request and not follow a redirect")
+		})
+	}
+}
+
+func TestAuthorizationServerAcceptsClient_NetworkErrorKeepsClient(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	apiURL := server.URL
+	server.Close()
+
+	assert.True(t, authorizationServerAcceptsClient(context.Background(), newTestOAuthClient(t, apiURL), "client-1", "http://127.0.0.1:1234/callback"))
 }
