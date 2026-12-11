@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/stretchr/testify/assert"
@@ -77,7 +78,8 @@ func TestAuthorizationServerAcceptsClient_StatusCodes(t *testing.T) {
 			}))
 			defer server.Close()
 
-			got := authorizationServerAcceptsClient(context.Background(), newTestOAuthClient(t, server.URL), "client-1", "http://127.0.0.1:1234/callback")
+			got, err := authorizationServerAcceptsClient(context.Background(), newTestOAuthClient(t, server.URL), "client-1", "http://127.0.0.1:1234/callback")
+			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, int32(1), requests.Load(), "the check must send one request and not follow a redirect")
 		})
@@ -89,5 +91,50 @@ func TestAuthorizationServerAcceptsClient_NetworkErrorKeepsClient(t *testing.T) 
 	apiURL := server.URL
 	server.Close()
 
-	assert.True(t, authorizationServerAcceptsClient(context.Background(), newTestOAuthClient(t, apiURL), "client-1", "http://127.0.0.1:1234/callback"))
+	accepted, err := authorizationServerAcceptsClient(context.Background(), newTestOAuthClient(t, apiURL), "client-1", "http://127.0.0.1:1234/callback")
+	require.NoError(t, err)
+	assert.True(t, accepted)
+}
+
+func TestAuthorizationServerAcceptsClient_CanceledContextSendsNoRequest(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := authorizationServerAcceptsClient(ctx, newTestOAuthClient(t, server.URL), "client-1", "http://127.0.0.1:1234/callback")
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, int32(0), requests.Load())
+}
+
+func TestAuthorizationServerAcceptsClient_CancelDuringCheckIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Ctrl-C arrives while the authorization server has not answered yet.
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	_, err := authorizationServerAcceptsClient(ctx, newTestOAuthClient(t, server.URL), "client-1", "http://127.0.0.1:1234/callback")
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestAuthorizationServerAcceptsClient_EndsAtCallerDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := authorizationServerAcceptsClient(ctx, newTestOAuthClient(t, server.URL), "client-1", "http://127.0.0.1:1234/callback")
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), cachedClientCheckTimeout, "the check must end at the caller's deadline, not at its own timeout")
 }

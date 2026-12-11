@@ -14,7 +14,8 @@ import (
 
 // cachedClientCheckTimeout bounds the request that checks a cached client
 // before the browser opens, so a slow authorization server cannot eat the
-// login budget before the user sees the consent page.
+// login budget before the user sees the consent page. The caller also caps
+// the check at the end of the login budget, whichever comes first.
 const cachedClientCheckTimeout = 10 * time.Second
 
 // sameLoopbackRedirect reports whether two redirect URIs differ at most in
@@ -70,16 +71,24 @@ func parseLoopbackRedirect(uri string) (*url.URL, bool) {
 // says nothing about the client, and registering a new client then would
 // leave another one behind, or fail the same way.
 //
+// The error is ctx.Err() when ctx is canceled or its deadline passes,
+// before or during the check, so that the caller stops the login instead
+// of opening the browser. A timeout of the check itself is not an error:
+// it keeps the cached client, like any other answer that is not a 400.
+//
 // The check costs one pending authorization request on the server, which
 // expires unused after a few minutes.
-func authorizationServerAcceptsClient(ctx context.Context, oauthClient dash0api.OAuthClient, clientID, redirectURI string) bool {
+func authorizationServerAcceptsClient(ctx context.Context, oauthClient dash0api.OAuthClient, clientID, redirectURI string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	pkce, err := dash0api.GeneratePKCEPair()
 	if err != nil {
-		return true
+		return true, nil
 	}
 	state, err := dash0api.GenerateOAuthState()
 	if err != nil {
-		return true
+		return true, nil
 	}
 	authorizeURL, err := oauthClient.AuthorizeURL(&dash0api.AuthorizeURLParams{
 		ResponseType:        dash0api.Code,
@@ -90,14 +99,14 @@ func authorizationServerAcceptsClient(ctx context.Context, oauthClient dash0api.
 		State:               state,
 	})
 	if err != nil {
-		return true
+		return true, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, cachedClientCheckTimeout)
+	checkCtx, cancel := context.WithTimeout(ctx, cachedClientCheckTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, authorizeURL, nil)
+	req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, authorizeURL, nil)
 	if err != nil {
-		return true
+		return true, nil
 	}
 	req.Header.Set("User-Agent", version.UserAgent())
 	httpClient := &http.Client{
@@ -105,9 +114,12 @@ func authorizationServerAcceptsClient(ctx context.Context, oauthClient dash0api.
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return true
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		return true, nil
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	return resp.StatusCode != http.StatusBadRequest
+	return resp.StatusCode != http.StatusBadRequest, nil
 }
