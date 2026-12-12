@@ -56,6 +56,22 @@ type Deletion struct {
 	AtInferredOrigin bool
 }
 
+// RoutedFallback returns the alternate key for a removed asset when its ID
+// is absent. An inferred origin still declared by the current input is kept.
+func (d Deletion) RoutedFallback(dataset *string, declared map[string]bool) (key string, kept bool) {
+	if d.Alias != "" {
+		return d.Alias, d.InferredOriginKept
+	}
+	if d.InferredOriginName == "" || d.InferredOriginKept {
+		return "", d.InferredOriginKept
+	}
+	key = asset.InferKindOrigin(d.Kind, d.InferredOriginName, dataset)
+	if declared[key] {
+		return "", true
+	}
+	return key, false
+}
+
 // AlertDeletion is a single PrometheusRule alerting rule that disappeared
 // from a CRD that otherwise still exists (its own CRD-level identifier is
 // present in both snapshots). Detected by (group, alert) name, since the

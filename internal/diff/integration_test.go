@@ -21,6 +21,8 @@ import (
 	"github.com/dash0hq/dash0-cli/internal/agentmode"
 	"github.com/dash0hq/dash0-cli/internal/apply"
 	"github.com/dash0hq/dash0-cli/internal/asset"
+	"github.com/dash0hq/dash0-cli/internal/client"
+	gitutil "github.com/dash0hq/dash0-cli/internal/git"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,6 +219,9 @@ func TestDiff_Since_DeletionPreview(t *testing.T) {
 	repoDir, ref := testutil.BuildGitScenario(t, "whole-file-deletion")
 
 	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, "/api/dashboards/dash-a", testutil.MockResponse{
+		StatusCode: http.StatusOK, BodyFile: testutil.FixtureDashboardsGetSuccess,
+	})
 	server.OnPattern(http.MethodGet, viewIDPattern, testutil.MockResponse{
 		StatusCode: http.StatusNotFound,
 		Body:       map[string]any{"error": map[string]any{"code": 404, "message": "not found"}},
@@ -339,6 +344,12 @@ func TestDiff_Since_EmptyTargetListsEveryDeletion(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	repoDir, ref := testutil.BuildGitScenario(t, "whole-directory-deletion")
 	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, "/api/dashboards/dash-a", testutil.MockResponse{
+		StatusCode: http.StatusOK, BodyFile: testutil.FixtureDashboardsGetSuccess,
+	})
+	server.On(http.MethodGet, "/api/views/view-b", testutil.MockResponse{
+		StatusCode: http.StatusOK, Body: storedView("view-b", "View B"),
+	})
 
 	output, err := runDiffCmd(t, "-f", repoDir, "--since", ref, "--api-url", server.URL)
 
@@ -349,9 +360,64 @@ func TestDiff_Since_EmptyTargetListsEveryDeletion(t *testing.T) {
 	assert.Contains(t, output, `Delete View "View B" (view-b)`)
 }
 
+func TestDiff_Since_SkipsSoftDeletedRoutedKinds(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	var plan gitutil.SincePlan
+	for _, tt := range []struct {
+		kind    string
+		path    string
+		fixture string
+	}{
+		{"dashboard", "/api/dashboards", testutil.FixtureDashboardsGetDeleted},
+		{"persesdashboard", "/api/dashboards", testutil.FixtureDashboardsGetDeleted},
+		{"checkrule", "/api/alerting/check-rules", testutil.FixtureCheckRulesGetDeleted},
+		{"syntheticcheck", "/api/synthetic-checks", testutil.FixtureSyntheticChecksGetDeleted},
+		{"view", "/api/views", testutil.FixtureViewsGetDeleted},
+		{"recordingrule", "/api/recording-rules", testutil.FixtureRecordingRulesGetDeleted},
+		{"slo", "/api/slos", "slos/get_deleted.json"},
+		{"generativeaievaluation", "/api/generative-ai-evaluations", testutil.FixtureEvalsGetDeleted},
+		{"timeseriesaggregation", "/api/time-series-aggregations", "timeseriesaggregations/get_deleted.json"},
+		{"signaltometrics", "/api/signal-to-metrics", "signaltometricsrules/get_deleted.json"},
+		{"skill", "/api/agent0/custom-skills", testutil.FixtureAgent0SkillsGetDeleted},
+	} {
+		server.On(http.MethodGet, tt.path+"/"+tt.kind, testutil.MockResponse{
+			StatusCode: http.StatusOK, BodyFile: tt.fixture,
+		})
+		plan.Plan.ByIdentifier = append(plan.Plan.ByIdentifier, gitutil.Deletion{Kind: tt.kind, Identifier: tt.kind})
+	}
+	apiClient, err := client.NewClientFromContext(t.Context(), server.URL, testAuthToken)
+	require.NoError(t, err)
+	stderr := testutil.CaptureStderr(t, func() {
+		err = dropAlreadyDeletedAssets(t.Context(), apiClient, &plan, nil)
+	})
+	require.NoError(t, err)
+	assert.Empty(t, plan.Plan.ByIdentifier)
+	assert.Equal(t, len(server.Requests()), strings.Count(stderr, "was already deleted"))
+}
+
+func TestDiff_Since_ReadsOriginAfterMissingID(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, "/api/views/view-id", testutil.MockResponse{
+		StatusCode: http.StatusNotFound,
+		Body:       map[string]any{"error": map[string]any{"code": 404, "message": "not found"}},
+	})
+	server.On(http.MethodGet, "/api/views/view-origin", testutil.MockResponse{
+		StatusCode: http.StatusOK, Body: storedView("view-id", "my-view"),
+	})
+	deletion := gitutil.Deletion{Kind: "view", Identifier: "view-id", Alias: "view-origin"}
+	plan := &gitutil.SincePlan{Plan: gitutil.DeletionPlan{ByIdentifier: []gitutil.Deletion{deletion}}}
+	apiClient, err := client.NewClientFromContext(t.Context(), server.URL, testAuthToken)
+	require.NoError(t, err)
+	require.NoError(t, dropAlreadyDeletedAssets(t.Context(), apiClient, plan, nil))
+	assert.Equal(t, []gitutil.Deletion{deletion}, plan.Plan.ByIdentifier)
+	assert.Equal(t, 1, countRequests(server, http.MethodGet, "/api/views/view-origin"))
+}
+
 // With --since, a target directory removed together with its files is an
 // all-deletions run too.
-func TestDiff_Since_RemovedTargetListsEveryDeletion(t *testing.T) {
+func TestDiff_Since_RemovedTargetChecksWhetherDeletionIsPending(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	repoDir := t.TempDir()
 	git := func(args ...string) string {
@@ -371,14 +437,43 @@ func TestDiff_Since_RemovedTargetListsEveryDeletion(t *testing.T) {
 	require.NoError(t, os.RemoveAll(target))
 	git("add", "-A")
 	git("commit", "-q", "-m", "remove views directory")
-	server := testutil.NewMockServer(t, testutil.FixturesDir())
-
-	output, err := runDiffCmd(t, "-f", target, "--since", ref, "--api-url", server.URL)
-
-	var pending *PendingDifferencesError
-	require.ErrorAs(t, err, &pending)
-	assert.Equal(t, 1, pending.Count)
-	assert.Contains(t, output, `Delete View "my-view" (view-id)`)
+	missing := testutil.MockResponse{
+		StatusCode: http.StatusNotFound,
+		Body:       map[string]any{"error": map[string]any{"code": 404, "message": "not found"}},
+	}
+	for _, tt := range []struct {
+		name     string
+		response testutil.MockResponse
+		pending  bool
+	}{
+		{"active", testutil.MockResponse{StatusCode: http.StatusOK, Body: storedView("view-id", "my-view")}, true},
+		{"soft-deleted", testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: "views/get_deleted.json"}, false},
+		{"absent", missing, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodGet, "/api/views/view-id", tt.response)
+			server.OnPattern(http.MethodGet, viewIDPattern, missing)
+			var output string
+			var err error
+			stderr := testutil.CaptureStderr(t, func() {
+				output, err = runDiffCmd(t, "-f", target, "--since", ref, "--api-url", server.URL)
+			})
+			if tt.pending {
+				var pending *PendingDifferencesError
+				require.ErrorAs(t, err, &pending)
+				assert.Equal(t, 1, pending.Count)
+				assert.Contains(t, output, `Delete View "my-view" (view-id)`)
+			} else {
+				require.NoError(t, err, output)
+				assert.Contains(t, output, "No differences")
+				assert.Contains(t, stderr, "was already deleted")
+			}
+			for _, req := range server.Requests() {
+				assert.Equal(t, http.MethodGet, req.Method)
+			}
+		})
+	}
 }
 
 // The server stores member ids and the file lists emails, so diff resolves the
