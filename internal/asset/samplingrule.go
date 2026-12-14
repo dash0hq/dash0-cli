@@ -262,7 +262,7 @@ func PlanSamplingRule(ctx context.Context, apiClient dash0api.Client, rule *dash
 	get := func(ctx context.Context, key string) (*dash0api.SamplingDefinition, error) {
 		return apiClient.GetSamplingRule(ctx, key, dataset)
 	}
-	route, err := RouteDocument(ctx, identity, get, dash0api.GetSamplingRuleOrigin)
+	route, err := RouteDocument(ctx, identity, get, (*dash0api.SamplingDefinition).GetOrigin)
 	plan := ImportPlan{Key: route.Key, Action: ActionCreated, Proposed: rule}
 	if route.Key != identity.ID {
 		dash0api.ClearSamplingRuleID(rule)
@@ -288,11 +288,7 @@ func PlanSamplingRule(ctx context.Context, apiClient dash0api.Client, rule *dash
 
 // SamplingRuleIdentity returns what RouteDocument routes a sampling rule by.
 func SamplingRuleIdentity(rule *dash0api.SamplingDefinition, dataset *string) Identity {
-	return Identity{
-		ID:       rule.GetID(),
-		Origin:   rule.GetOrigin(),
-		Inferred: InferKindOrigin("sampling", rule.Metadata.Name, dataset),
-	}
+	return identityOf("sampling", rule.Metadata.Name, dataset, rule)
 }
 
 // SamplingTurnOnWarning returns a warning when writing rule would turn

@@ -47,8 +47,10 @@ func parseSampling(t *testing.T, labels, spec string) *dash0api.SamplingDefiniti
 	return rule
 }
 
-// The client's AssetMetadata on SamplingDefinition must keep upserting by
-// origin first and id second, or apply and update route to the wrong key.
+// PreferredKey is the identifier that apply validation and the dry run show
+// for a sampling rule, and the key update writes to when the file has no id.
+// It depends on the client's UpsertKeys for SamplingDefinition: the origin
+// when the file has one, else the id. Routing itself reads Identity.ID first.
 func TestSamplingRule_PreferredKey(t *testing.T) {
 	both := "    dash0.com/origin: " + samplingTestOrigin + "\n    dash0.com/id: " + samplingTestID + "\n"
 	assert.Equal(t, samplingTestOrigin, PreferredKey(parseSampling(t, both, samplingSpec)), "origin wins over id")
