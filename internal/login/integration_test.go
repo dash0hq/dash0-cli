@@ -667,6 +667,32 @@ func TestRunLogin_FromAgentShellEscape_OnMissingProfile_HintRepeatsFlags(t *test
 	require.Empty(t, all, "no profile may be created without --force")
 }
 
+func TestRunLogin_CallbackTimeout_HintRepeatsFlags(t *testing.T) {
+	forceAgentShellEscape(t)
+	configDir := t.TempDir()
+	t.Setenv("DASH0_CONFIG_DIR", configDir)
+
+	server := newFakeOAuthServer(t)
+	defer server.Close()
+
+	// The browser never calls back, so the login runs out of time.
+	prev := browserOpenForTest
+	browserOpenForTest = func(string) error { return nil }
+	defer func() { browserOpenForTest = prev }()
+
+	err := runLogin(context.Background(), loginOptions{
+		ConfigDir:       configDir,
+		ProfileName:     "my fresh",
+		APIURL:          server.URL(),
+		Force:           true,
+		Timeout:         500 * time.Millisecond,
+		TimeoutExplicit: true,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out waiting for the OAuth callback")
+	assert.Contains(t, err.Error(), fmt.Sprintf("`dash0 --config-dir %s login --profile 'my fresh' --api-url %s --timeout 500ms --force`", configDir, server.URL()))
+}
+
 func TestRunLogout_OnOAuthActive_ClearsState(t *testing.T) {
 	t.Setenv("DASH0_CONFIG_DIR", t.TempDir())
 

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/dash0hq/dash0-api-client-go/profiles"
 	"github.com/dash0hq/dash0-cli/internal/agentmode"
@@ -31,7 +32,7 @@ func FlagFragmentIfNotActive(profileName string) string {
 	if active.Name == profileName {
 		return ""
 	}
-	return fmt.Sprintf(" --profile %s", profileName)
+	return " --profile " + ShellQuote(profileName)
 }
 
 // ProfileDisplayName turns a profile-scoping hint into a noun phrase for
@@ -93,11 +94,25 @@ func AgentLoginHint(profileFragment string) string {
 //	fmt.Sprintf("Run `dash0 login%s`.", ProfileFlagFragment(""))      // Run `dash0 login`.
 //	fmt.Sprintf("Run `dash0 login%s`.", ProfileFlagFragment("prod"))  // Run `dash0 login --profile prod`.
 //
+// The name is shell-quoted, so the hint can be copied as is.
 // Like ProfileDisplayName, this helper trusts the caller's choice and does
 // not consult the on-disk active profile.
 func ProfileFlagFragment(profileName string) string {
 	if profileName == "" {
 		return ""
 	}
-	return fmt.Sprintf(" --profile %s", profileName)
+	return " --profile " + ShellQuote(profileName)
+}
+
+// ShellQuote returns s unchanged when a POSIX shell reads it as one word
+// with no expansion, and single-quoted otherwise, so a command in a hint can
+// be copied as is.
+func ShellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("-_./:@%+=,", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
