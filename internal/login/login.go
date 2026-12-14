@@ -185,7 +185,7 @@ func runLogin(ctx context.Context, opts loginOptions) error {
 		Explicit: opts.TimeoutExplicit,
 	}
 
-	authz, listener, err := obtainAuthorizationCode(ctx, budget, opts.Port, target, oauthClient)
+	authz, listener, err := obtainAuthorizationCode(ctx, budget, opts, target, oauthClient)
 	if err != nil {
 		var denied *accessDeniedError
 		if errors.As(err, &denied) {
@@ -330,7 +330,7 @@ type authorizationResult struct {
 func obtainAuthorizationCode(
 	ctx context.Context,
 	budget loginBudget,
-	port int,
+	opts loginOptions,
 	target *loginTarget,
 	oauthClient dash0api.OAuthClient,
 ) (_ *authorizationResult, _ *callbackListener, retErr error) {
@@ -347,7 +347,7 @@ func obtainAuthorizationCode(
 		return nil, nil, err
 	}
 
-	listener, err := startCallbackListener(port, target.APIURL, stateParam)
+	listener, err := startCallbackListener(opts.Port, target.APIURL, stateParam)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -395,11 +395,11 @@ func obtainAuthorizationCode(
 	result, err := listener.Wait(waitCtx)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			displayName := ""
-			if target.PassedExplicit {
-				displayName = target.Name
+			var extra []string
+			if opts.Force {
+				extra = append(extra, "--force")
 			}
-			return nil, nil, fmt.Errorf("timed out waiting for the OAuth callback; re-run `dash0 login%s` to try again", config.ProfileFlagFragment(displayName))
+			return nil, nil, fmt.Errorf("timed out waiting for the OAuth callback; re-run `%s` to try again", rerunCommand(opts, extra...))
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, nil, errors.New("login aborted")
@@ -878,14 +878,14 @@ func ciErrorMessage() string {
 func rerunCommand(opts loginOptions, extra ...string) string {
 	parts := []string{"dash0"}
 	if opts.ConfigDir != "" {
-		parts = append(parts, "--config-dir", shellQuote(opts.ConfigDir))
+		parts = append(parts, "--config-dir", config.ShellQuote(opts.ConfigDir))
 	}
 	parts = append(parts, "login")
 	if opts.ProfileName != "" {
-		parts = append(parts, "--profile", shellQuote(opts.ProfileName))
+		parts = append(parts, "--profile", config.ShellQuote(opts.ProfileName))
 	}
 	if opts.APIURL != "" {
-		parts = append(parts, "--api-url", shellQuote(opts.APIURL))
+		parts = append(parts, "--api-url", config.ShellQuote(opts.APIURL))
 	}
 	if opts.Port != 0 {
 		parts = append(parts, "--port", strconv.Itoa(opts.Port))
@@ -895,18 +895,6 @@ func rerunCommand(opts loginOptions, extra ...string) string {
 	}
 	parts = append(parts, extra...)
 	return strings.Join(parts, " ")
-}
-
-// shellQuote returns s unchanged when a POSIX shell reads it as one word
-// with no expansion, and single-quoted otherwise.
-func shellQuote(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-			strings.ContainsRune("-_./:@%+=,", r))
-	}) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // capitalizeFirst upper-cases the first byte of an ASCII sentence.
