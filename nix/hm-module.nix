@@ -46,7 +46,7 @@ let
           description = ''
             Authentication mode for the profile.
 
-            `static` uses a long-lived `auth_*` token supplied via
+            `static` uses a long-lived `dash0_sk_*` or `auth_*` token supplied via
             {option}`authTokenFile`. `oauth` seeds an OAuth-empty profile; run
             `dash0 login --profile ${name}` once to obtain tokens. The tokens
             are preserved across `home-manager switch` runs.
@@ -60,7 +60,7 @@ let
           default = null;
           example = "/run/secrets/dash0-token";
           description = ''
-            Path to a file containing the static `auth_*` token, read at
+            Path to a file containing the static `dash0_sk_*` or `auth_*` token, read at
             activation time. Only valid when {option}`auth` is `"static"`.
           '';
         };
