@@ -1773,3 +1773,52 @@ func TestDiff_Dataset_GranularListEqualToBundleIsNoDifference(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, output, "No differences")
 }
+
+// A check rule threshold of 0 is a value that $__threshold reads, so a stored
+// 0 the file leaves out is a change, and the same 0 on both sides is not.
+func TestDiff_CheckRuleZeroThreshold(t *testing.T) {
+	const ruleID = "zero-threshold-rule"
+	const base = "kind: CheckRule\nid: " + ruleID + "\nname: g - zero\nexpression: up > $__threshold\n"
+	const crd = "apiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: zero\n  labels:\n    dash0.com/id: " + ruleID + "\nspec:\n  groups:\n    - name: g\n      rules:\n        - alert: zero\n          expr: up > $__threshold\n"
+	zero := 0.0
+	id := ruleID
+	enabled := true
+	stored := dash0api.PrometheusAlertRule{
+		Id:         &id,
+		Name:       "g - zero",
+		Enabled:    &enabled,
+		Expression: "up > $__threshold",
+		Thresholds: &dash0api.CheckThresholds{Failed: &zero},
+	}
+	cases := map[string]struct {
+		doc     string
+		wantOut string
+		wantErr bool
+	}{
+		"stored 0 left out of the file": {doc: base, wantOut: "-  failed: 0", wantErr: true},
+		"same 0 in the file":            {doc: base + "thresholds:\n  failed: 0\n", wantOut: "no changes"},
+		"PrometheusRule without the 0":  {doc: crd, wantOut: "-  failed: 0", wantErr: true},
+		"PrometheusRule with the 0 annotation": {
+			doc:     crd + "          annotations:\n            dash0-threshold-critical: \"0\"\n",
+			wantOut: "no changes",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+			yamlFile := filepath.Join(t.TempDir(), "rule.yaml")
+			require.NoError(t, os.WriteFile(yamlFile, []byte(c.doc), 0644))
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodGet, "/api/alerting/check-rules/"+ruleID, testutil.MockResponse{
+				StatusCode: http.StatusOK,
+				Body:       stored,
+				Validator:  testutil.RequireHeaders,
+			})
+
+			output, err := runDiffCmd(t, "-f", yamlFile, "--api-url", server.URL)
+
+			assert.Equal(t, c.wantErr, err != nil, output)
+			assert.Contains(t, output, c.wantOut)
+		})
+	}
+}
