@@ -48,6 +48,9 @@ func NewClientFromContext(ctx context.Context, apiUrl, authToken string) (dash0a
 	if err := checkOAuthEmpty(ctx, cfg, authToken); err != nil {
 		return nil, err
 	}
+	if err := checkNotPublicToken(authToken); err != nil {
+		return nil, err
+	}
 
 	maxRetries, err := ResolveMaxRetries(ctx)
 	if err != nil {
@@ -263,7 +266,7 @@ func useProfileProvider(cfg *profiles.ResolvedConfiguration, resolvedAuthToken s
 // for as long as the client is in use. An access token is valid for 15 minutes,
 // so a token frozen at construction breaks any command that outlives it.
 // Anything else authenticates with the resolved token directly, because a
-// static auth_* token does not expire.
+// static dash0_sk_* or auth_* token does not expire.
 //
 // The profile lookup does not refresh the token, so the provider is asked for
 // one here: a rejected refresh token then fails with the re-authentication
@@ -324,10 +327,23 @@ func checkOAuthEmpty(ctx context.Context, cfg *profiles.ResolvedConfiguration, r
 	)
 }
 
+// checkNotPublicToken fails before any request when the token is a public
+// token, which the Dash0 API answers with 401. OTLP clients skip this check,
+// because ingestion accepts public tokens for Web SDK data.
+func checkNotPublicToken(authToken string) error {
+	if !strings.HasPrefix(authToken, dash0api.AuthTokenPrefixPublic) {
+		return nil
+	}
+	return fmt.Errorf(
+		"public tokens (%s) only send Web SDK data, and the Dash0 API rejects them.\nHint: Use a secret token (%s or %s).",
+		dash0api.AuthTokenPrefixPublic, dash0api.AuthTokenPrefixSecret, dash0api.AuthTokenPrefixStatic,
+	)
+}
+
 // checkOAuthOnOtlp refuses to construct an OTLP client whose auth token
 // would be an OAuth-issued access token. The Dash0 OTLP ingress does not
-// (yet) accept OAuth access tokens — it only honors static `auth_*`
-// tokens — so a `dash0 logs send` or `dash0 spans send` driven from an
+// (yet) accept OAuth access tokens — it only honors static `dash0_sk_*`
+// and `auth_*` tokens — so a `dash0 logs send` or `dash0 spans send` driven from an
 // OAuth profile would otherwise emit a noisy 401 from the server with no
 // hint at the actual root cause. Fail upfront with a copy-pasteable
 // recovery path instead.
@@ -335,7 +351,7 @@ func checkOAuthEmpty(ctx context.Context, cfg *profiles.ResolvedConfiguration, r
 // Mirrors checkOAuthEmpty's escape-hatch rules: an explicit
 // DASH0_AUTH_TOKEN env var or a per-command --auth-token flag override
 // shadows the OAuth state and is trusted as-is. That keeps the
-// "set DASH0_AUTH_TOKEN to a static auth_* token" workaround working
+// "set DASH0_AUTH_TOKEN to a static dash0_sk_* or auth_* token" workaround working
 // without forcing the user to convert the whole profile.
 func checkOAuthOnOtlp(ctx context.Context, cfg *profiles.ResolvedConfiguration, resolvedAuthToken string) error {
 	if cfg == nil || cfg.OAuth() == nil {
@@ -360,7 +376,7 @@ func checkOAuthOnOtlp(ctx context.Context, cfg *profiles.ResolvedConfiguration, 
 	if agentmode.Enabled {
 		return fmt.Errorf(
 			"OTLP ingestion does not accept OAuth access tokens; %s is OAuth-typed.\n"+
-				"Hint: Ask the user to set DASH0_AUTH_TOKEN to a static `auth_*` token in the environment the agent runs in; "+
+				"Hint: Ask the user to set DASH0_AUTH_TOKEN to a static `dash0_sk_*` or `auth_*` token in the environment the agent runs in; "+
 				"do not ask for the token in the conversation or pass it on the command line.",
 			config.ProfileDisplayName(displayName),
 		)

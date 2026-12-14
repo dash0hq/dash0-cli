@@ -16,7 +16,7 @@ OAuth-empty profiles cannot serve API calls — running a CLI command against on
 
 In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`), the hint tells the agent to ask the user to run `dash0 login`, because the login needs the user in the browser.
 In Claude Code, the hint asks the user to type `! dash0 login` in the prompt, which runs the command in the agent's session.
-The hint names a static `auth_*` token in `DASH0_AUTH_TOKEN` as the alternative, and tells the agent not to ask for the token in the conversation or to pass it on the command line, where it would end up in the transcript and the shell history.
+The hint names a static `dash0_sk_*` or `auth_*` token in `DASH0_AUTH_TOKEN` as the alternative, and tells the agent not to ask for the token in the conversation or to pass it on the command line, where it would end up in the transcript and the shell history.
 The same agent-mode hint appears when an OAuth refresh fails at the API layer (token revoked or expired server-side).
 
 ### `login`

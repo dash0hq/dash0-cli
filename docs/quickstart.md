@@ -18,7 +18,7 @@ It then opens your browser, walks through OAuth 2.0 with PKCE, and saves the acc
 Once you have one profile, subsequent `dash0 login` calls without `--profile` refresh the active profile.
 
 When an AI coding agent works in your session and needs you to log in, it asks you to run `dash0 login`; in Claude Code, type `! dash0 login` in the prompt.
-Where nobody can complete a browser login, for example in a CI runner, set `DASH0_AUTH_TOKEN` to a static `auth_*` token instead — see the [`login` reference](commands.md#login) for the full authentication story.
+Where nobody can complete a browser login, for example in a CI runner, set `DASH0_AUTH_TOKEN` to a static `dash0_sk_*` or `auth_*` token instead — see the [`login` reference](commands.md#login) for the full authentication story.
 
 ## 2. Confirm the active profile
 
@@ -74,7 +74,7 @@ dash0 logs send "Deployment v1.0 completed" \
 ```
 
 > [!NOTE]
-> `dash0 logs send` — like every OTLP send command — needs a static `auth_*` token; the Dash0 OTLP ingress does not accept OAuth access tokens.
+> `dash0 logs send` — like every OTLP send command — needs a static `dash0_sk_*` or `auth_*` token; the Dash0 OTLP ingress does not accept OAuth access tokens.
 > If you logged in with `dash0 login`, get an [auth token](https://app.dash0.com/goto/settings/auth-tokens) and either pass `--auth-token auth_<...>` for this call or set `DASH0_AUTH_TOKEN=auth_<...>` in your environment.
 > See [Send commands](commands.md#send-commands) for the full story.
 

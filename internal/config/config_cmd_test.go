@@ -1282,3 +1282,18 @@ func TestUpdateProfileCmdOAuthFalseRevokesWithClientID(t *testing.T) {
 		t.Errorf("expected OAuth block cleared after --oauth=false, got %+v", all[0].Configuration.OAuth)
 	}
 }
+
+func TestMaskToken_ShowsOnlyTheLastSevenCharacters(t *testing.T) {
+	tests := map[string]string{
+		"auth_long_enough_token_dev":           "...ken_dev",
+		"dash0_sk_AbC1234xYz9876qRs5432wVu10a": "...2wVu10a",
+		"dash0_pk_AbC1234xYz9876qRs5432wVu10b": "...2wVu10b",
+	}
+	for token, want := range tests {
+		t.Run(token, func(t *testing.T) {
+			if got := maskToken(token); got != want {
+				t.Errorf("maskToken(%q) = %q, want %q", token, got, want)
+			}
+		})
+	}
+}

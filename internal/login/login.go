@@ -95,7 +95,7 @@ type profileState int
 const (
 	profileStateMissing      profileState = iota // no profile with that name
 	profileStateNoAuth                           // profile exists with no token of any kind
-	profileStateStatic                           // static auth_* token, no OAuth block
+	profileStateStatic                           // static dash0_sk_* or auth_* token, no OAuth block
 	profileStateOAuthEmpty                       // OAuth block present, no refresh token
 	profileStateOAuthActive                      // OAuth block populated; we will replace tokens
 )

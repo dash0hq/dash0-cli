@@ -74,6 +74,9 @@ func NewRawHTTPConfig(ctx context.Context, apiUrl, authToken string) (*RawHTTPCo
 	if err := checkOAuthEmpty(ctx, profiles.FromContext(ctx), resolvedAuthToken); err != nil {
 		return nil, err
 	}
+	if err := checkNotPublicToken(resolvedAuthToken); err != nil {
+		return nil, err
+	}
 	if cfg := profiles.FromContext(ctx); useProfileProvider(cfg, resolvedAuthToken) {
 		refreshed, err := cfg.AuthTokenProvider().AuthToken(ctx)
 		if err != nil {

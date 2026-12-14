@@ -127,7 +127,7 @@ Example output:
 
 The `AUTH` column carries the auth state per profile:
 
-- `static <masked-token>` for a profile with a long-lived `auth_*` token.
+- `static <masked-token>` for a profile with a long-lived `dash0_sk_*` or `auth_*` token.
 - `oauth <masked-token> (<remaining-lifetime>)` for an OAuth-active profile.
 - `oauth (not logged in)` for an OAuth-empty profile (created with `--oauth` but `dash0 login` not yet run, or just logged out).
 - `(none)` when no token is configured.
@@ -229,7 +229,7 @@ $ dash0 config show -o json
   ...
   "oauth": {
     "authenticated": false,
-    "hint": "Ask the user to run `dash0 login` in their terminal, which opens their browser to log in. To use a static `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; do not ask for the token in the conversation or pass it on the command line."
+    "hint": "Ask the user to run `dash0 login` in their terminal, which opens their browser to log in. To use a static `dash0_sk_*` or `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; do not ask for the token in the conversation or pass it on the command line."
   }
 }
 ```

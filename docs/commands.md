@@ -23,7 +23,8 @@ Each category has distinct patterns for flags, output, and behavior.
 | [Agent tooling](#agent-tooling-commands) | `skill install`, `skill show` | No API calls; local filesystem only; not gated by `--experimental`; no `-o`/JSON output — content is always plain markdown |
 
 **Authentication commands** populate or revoke the OAuth tokens of a profile.
-A profile can be in one of three auth states: **static** (holds a long-lived `auth_*` token), **OAuth-active** (holds a `dash0_at_*` access token and a refresh token; auto-refreshes), or **OAuth-empty** (marked as OAuth but not yet logged in).
+A profile can be in one of three auth states: **static** (holds a long-lived `dash0_sk_*` or `auth_*` token), **OAuth-active** (holds a `dash0_at_*` access token and a refresh token; auto-refreshes), or **OAuth-empty** (marked as OAuth but not yet logged in).
+A public `dash0_pk_*` token only sends Web SDK data and the Dash0 API rejects it, so commands that call the API fail on it before sending a request; OTLP send commands still accept it.
 `dash0 login` completes in the browser, so it also runs when an AI coding agent hands it to the user, and it never silently mutates a static profile.
 `dash0 logout` clears the OAuth tokens from a profile but keeps the profile shell for re-login.
 
@@ -163,7 +164,7 @@ OAuth-empty profiles cannot serve API calls — running a CLI command against on
 
 In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`), the hint tells the agent to ask the user to run `dash0 login`, because the login needs the user in the browser.
 In Claude Code, the hint asks the user to type `! dash0 login` in the prompt, which runs the command in the agent's session.
-The hint names a static `auth_*` token in `DASH0_AUTH_TOKEN` as the alternative, and tells the agent not to ask for the token in the conversation or to pass it on the command line, where it would end up in the transcript and the shell history.
+The hint names a static `dash0_sk_*` or `auth_*` token in `DASH0_AUTH_TOKEN` as the alternative, and tells the agent not to ask for the token in the conversation or to pass it on the command line, where it would end up in the transcript and the shell history.
 The same agent-mode hint appears when an OAuth refresh fails at the API layer (token revoked or expired server-side).
 
 ### `login`
@@ -410,7 +411,7 @@ Example output:
 
 The `AUTH` column carries the auth state per profile:
 
-- `static <masked-token>` for a profile with a long-lived `auth_*` token.
+- `static <masked-token>` for a profile with a long-lived `dash0_sk_*` or `auth_*` token.
 - `oauth <masked-token> (<remaining-lifetime>)` for an OAuth-active profile.
 - `oauth (not logged in)` for an OAuth-empty profile (created with `--oauth` but `dash0 login` not yet run, or just logged out).
 - `(none)` when no token is configured.
@@ -512,7 +513,7 @@ $ dash0 config show -o json
   ...
   "oauth": {
     "authenticated": false,
-    "hint": "Ask the user to run `dash0 login` in their terminal, which opens their browser to log in. To use a static `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; do not ask for the token in the conversation or pass it on the command line."
+    "hint": "Ask the user to run `dash0 login` in their terminal, which opens their browser to log in. To use a static `dash0_sk_*` or `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; do not ask for the token in the conversation or pass it on the command line."
   }
 }
 ```
@@ -1742,7 +1743,8 @@ With a token that can only see some datasets, `diff` cannot tell a dataset that 
 The comparison is semantic, not a raw text diff.
 Key order, duration formatting (`2m` and `2m0s` are the same value), int-vs-float differences between YAML and JSON, and API-populated defaults absent from the local document never count as a change.
 Slice order is ignored only for fields that are sets, such as `spec.permissions`, notification channels, and synthetic check locations; reordering any other list, such as `spec.filter`, is a change.
-For check rules, the default annotation values the Prometheus YAML conversion omits (`dash0-threshold-critical`/`dash0-threshold-degraded: "0"`, `dash0-enabled: "true"`) are treated as absent.
+For check rules, `dash0-enabled: "true"` is treated as absent, because the Prometheus YAML conversion omits it.
+A `dash0-threshold-critical` or `dash0-threshold-degraded` of `"0"` is a real threshold, so it counts as a change against no threshold.
 For datasets, a `spec` field left out of the file keeps its stored value, so it does not show as removed.
 For teams, stored member ids are compared as email addresses, so a file that lists emails matches.
 Fields the API adds on write, such as the `dash0.com/source` label, the `dash0.com/enabled: "true"` annotation, and a check rule's default `enabled` and `interval`, do not count as a change when the local document leaves them out.
@@ -3627,7 +3629,7 @@ They all require `otlp-url` and `auth-token` (not `api-url`).
 `debuginfo upload` uploads to the Dash0 debuginfo gRPC service, on the host of the OTLP URL, and has none of these flags.
 
 > [!IMPORTANT]
-> The Dash0 OTLP ingress does not accept OAuth access tokens — it only honors static `auth_*` tokens.
+> The Dash0 OTLP ingress does not accept OAuth access tokens — it only honors static `dash0_sk_*` and `auth_*` tokens.
 > Send commands running against an OAuth-typed profile, logged in or not, fail upfront with a clear error instead of producing a generic 401 from the server.
 > Workarounds, in order of least-invasive:
 > 1. Pass `--auth-token auth_<...>` for the single invocation.

@@ -384,8 +384,8 @@ func TestPrintDiff_CheckRule_DurationFormatRealChange_Detected(t *testing.T) {
 
 // TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges pins that
 // setting a check rule annotation to the value the Dash0 JSON -> Prometheus
-// YAML conversion omits by default (dash0-threshold-critical/degraded: "0",
-// dash0-enabled: "true") is treated as equivalent to omitting it.
+// YAML conversion omits by default (dash0-enabled: "true") is treated as
+// equivalent to omitting it.
 func TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges(t *testing.T) {
 	dashcolor.NoColor = true
 	defer func() { dashcolor.NoColor = false }()
@@ -395,9 +395,8 @@ func TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges(t *testing.T) {
 		Expression: "rate(errors[5m]) > 0.1",
 		Annotations: &dash0api.PrometheusAlertRule_Annotations{
 			AdditionalProperties: map[string]string{
-				"summary":                  "Test summary",
-				"dash0-threshold-critical": "0",
-				"dash0-enabled":            "true",
+				"summary":       "Test summary",
+				"dash0-enabled": "true",
 			},
 		},
 	}
@@ -415,6 +414,28 @@ func TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges(t *testing.T) {
 	err := PrintDiff(&buf, "Check rule", "High Error Rate", before, after)
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), `Check rule "High Error Rate": no changes`)
+}
+
+func TestPrintDiff_CheckRule_ZeroThresholdIsAChange(t *testing.T) {
+	dashcolor.NoColor = true
+	defer func() { dashcolor.NoColor = false }()
+
+	before := &dash0api.PrometheusAlertRule{
+		Name:       "High Error Rate",
+		Expression: "rate(errors[5m]) > $__threshold",
+		Annotations: &dash0api.PrometheusAlertRule_Annotations{
+			AdditionalProperties: map[string]string{"dash0-threshold-critical": "0"},
+		},
+	}
+	after := &dash0api.PrometheusAlertRule{
+		Name:       "High Error Rate",
+		Expression: "rate(errors[5m]) > $__threshold",
+	}
+
+	var buf bytes.Buffer
+	err := PrintDiff(&buf, "Check rule", "High Error Rate", before, after)
+	require.NoError(t, err)
+	assert.Contains(t, buf.String(), `-  dash0-threshold-critical: "0"`)
 }
 
 // TestPrintDiff_CheckRule_SharingChangeDetected pins that check rules use

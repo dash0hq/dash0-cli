@@ -42,6 +42,44 @@ func TestNewClientFromContext_WithOverrides(t *testing.T) {
 	assert.NotNil(t, client)
 }
 
+func TestNewClientFromContext_AcceptsEveryApiTokenFormat(t *testing.T) {
+	tokens := []string{
+		"auth_test-token-12345",
+		"dash0_at_test-token-12345",
+		"dash0_sk_test-token-12345",
+	}
+	for _, token := range tokens {
+		t.Run(token, func(t *testing.T) {
+			client, err := NewClientFromContext(context.Background(), "https://api.test.dash0.com", token)
+			require.NoError(t, err)
+			assert.NotNil(t, client)
+		})
+	}
+}
+
+const publicTokenError = "public tokens (dash0_pk_) only send Web SDK data, and the Dash0 API rejects them"
+
+func TestNewClientFromContext_RejectsPublicToken(t *testing.T) {
+	client, err := NewClientFromContext(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
+	require.Error(t, err)
+	assert.Nil(t, client)
+	assert.Contains(t, err.Error(), publicTokenError)
+	assert.Contains(t, err.Error(), "Use a secret token (dash0_sk_ or auth_)")
+}
+
+func TestNewRawHTTPConfig_RejectsPublicToken(t *testing.T) {
+	cfg, err := NewRawHTTPConfig(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
+	require.Error(t, err)
+	assert.Nil(t, cfg)
+	assert.Contains(t, err.Error(), publicTokenError)
+}
+
+func TestNewOtlpClientFromContext_AcceptsPublicToken(t *testing.T) {
+	client, err := NewOtlpClientFromContext(context.Background(), "https://ingress.test.dash0.com", "dash0_pk_test-token-12345")
+	require.NoError(t, err)
+	assert.NotNil(t, client)
+}
+
 func TestNewClientFromContext_MissingConfig(t *testing.T) {
 	os.Unsetenv("DASH0_API_URL")
 	os.Unsetenv("DASH0_AUTH_TOKEN")
