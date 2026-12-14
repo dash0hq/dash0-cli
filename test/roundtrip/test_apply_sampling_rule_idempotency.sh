@@ -5,6 +5,7 @@ set -euo pipefail
 #   - apply creates the rule on the first run;
 #   - a second apply of the same file reports "no changes" and creates no
 #     duplicate;
+#   - an update after apply changes the same rule and leaves exactly one;
 #   - apply after a delete creates a new rule with a new ID, because the API
 #     deletes sampling rules permanently.
 #
@@ -77,6 +78,26 @@ echo "--- Step 3: Exactly one record with this origin ---"
 COUNT=$(count_rules)
 if [ "$COUNT" != "1" ]; then
   echo "FAIL: expected exactly 1 record with origin '$ORIGIN', got $COUNT"
+  exit 1
+fi
+
+echo "--- Step 3b: Update after apply leaves exactly one rule ---"
+UPDATE_FILE="${TMPDIR}/rule-update.yaml"
+yq '.spec.rateLimit.rate = 50' "$YAML_FILE" > "$UPDATE_FILE"
+UPDATE_OUT=$("$DASH0" sampling-rules update -f "$UPDATE_FILE")
+echo "$UPDATE_OUT"
+if ! echo "$UPDATE_OUT" | grep -q -- "+    rate: 50"; then
+  echo "FAIL: update after apply did not show the new rate limit"
+  exit 1
+fi
+UPDATE_ID=$("$DASH0" sampling-rules get "$ORIGIN" -o json | jq -r '.metadata.labels["dash0.com/id"]')
+if [ "$UPDATE_ID" != "$ID1" ]; then
+  echo "FAIL: update after apply changed the id from '$ID1' to '$UPDATE_ID'"
+  exit 1
+fi
+COUNT=$(count_rules)
+if [ "$COUNT" != "1" ]; then
+  echo "FAIL: expected exactly 1 record with origin '$ORIGIN' after apply then update, got $COUNT"
   exit 1
 fi
 
