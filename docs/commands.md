@@ -2141,7 +2141,7 @@ The dataset slug is `spec.slug` or, when that is absent, `metadata.labels["dash0
 It is required and cannot change after creation.
 `metadata.name` is the display name.
 Every `spec` field is optional: a field left out on create takes the server default, and a field left out on update keeps its stored value.
-`spec.retention` sets how long each signal is kept (`traces`, `logs`, `metrics`, `profiles`, `webEvents`).
+`spec.retention` sets how long each signal is kept (`traces`, `logs`, `metrics`, `profiles`, `webEvents`, `sessionReplays`).
 A retention class is the total number of days: `30d`, `60d`, `90d`, `120d`, `210d`, or `390d`.
 `spec.privacy` sets IP address storage, geolocation storage, and redaction.
 `spec.processing` sets span-event conversion, semantic convention upgrades, and darkplane opt-ins.
