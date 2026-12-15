@@ -1298,3 +1298,39 @@ func TestUpdateDataset_PermissionLevelDifferentFromStoredBundleIsAChange(t *test
 	assert.NotContains(t, output, "no changes", "the View level differs from the stored Edit bundle")
 	assert.Contains(t, output, "- dataset:createSyntheticCheck")
 }
+
+func TestDataset_SessionReplaysRetentionRoundTrips(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	stored := map[string]any{
+		"apiVersion": "dash0.com/v1alpha1",
+		"kind":       "Dash0Dataset",
+		"metadata":   map[string]any{"name": "Production", "labels": map[string]any{"dash0.com/id": "production"}},
+		"spec":       map[string]any{"retention": map[string]any{"sessionReplays": "30d"}},
+	}
+	written := map[string]any{
+		"apiVersion": stored["apiVersion"],
+		"kind":       stored["kind"],
+		"metadata":   stored["metadata"],
+		"spec":       map[string]any{"retention": map[string]any{"sessionReplays": "60d"}},
+	}
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+	server.OnPattern(http.MethodPut, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: written, Validator: testutil.RequireHeaders})
+
+	exported, _, err := runCmd(t, server.URL, "-X", "datasets", "get", "production", "-o", "yaml")
+	require.NoError(t, err)
+	assert.Contains(t, exported, "sessionReplays: 30d")
+
+	yamlFile := writeYAML(t, strings.Replace(exported, "sessionReplays: 30d", "sessionReplays: 60d", 1))
+	output, _, err := runCmd(t, server.URL, "-X", "datasets", "update", "-f", yamlFile)
+	require.NoError(t, err)
+	assert.Contains(t, output, "-    sessionReplays: 30d")
+	assert.Contains(t, output, "+    sessionReplays: 60d")
+
+	puts := requestsFor(server, http.MethodPut, "/api/datasets/production")
+	require.Len(t, puts, 1)
+	body := decodeDataset(t, puts[0])
+	require.NotNil(t, body.Spec.Retention)
+	require.NotNil(t, body.Spec.Retention.SessionReplays)
+	assert.Equal(t, dash0api.RetentionClassN60d, *body.Spec.Retention.SessionReplays)
+}
