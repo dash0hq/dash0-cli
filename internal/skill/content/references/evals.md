@@ -73,6 +73,28 @@ Find that eval's origin with `dash0 -X evals list -o wide`, set it as `dash0.com
 Results are stored per output kind (`boolean`, `numeric`, or `categorical`), so a different output kind needs a new eval with a new `metadata.name` and origin.
 A write that changes either field fails with an error that names the field and the fix.
 
+**A `numeric` eval can declare score levels, which the judge uses as its rubric.**
+`spec.judge.output.spec.levels` lists 2 to 9 levels in ascending order, each with a `value` and a non-empty `label`.
+The values go from 0 to 1 in equal steps, and each value may be up to 0.001 off its step, so values rounded to three decimals are valid.
+An empty list counts as no levels.
+The server checks these rules.
+
+```yaml
+spec:
+  judge:
+    output:
+      kind: numeric
+      spec:
+        threshold: 0.5
+        levels:
+          - value: 0
+            label: Off topic
+          - value: 0.5
+            label: Answers part of the question
+          - value: 1
+            label: Answers the question
+```
+
 **The CLI never sends `dash0.com/version`.**
 Without it the server overwrites the stored eval unconditionally, so a document exported earlier still applies after somebody changed the eval in the UI.
 The CLI also removes `dash0.com/id`, `dash0.com/source`, `dash0.com/dataset`, and the created, updated, and deleted timestamps before it writes; it keeps `dash0.com/origin`, `dash0.com/folder-path`, `dash0.com/sharing`, and the whole `spec`.

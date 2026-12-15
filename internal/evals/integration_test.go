@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal/confirmation"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/spf13/cobra"
@@ -392,6 +393,38 @@ func TestUpdateEval_ExportedDocumentStripsServerFields(t *testing.T) {
 	require.NoError(t, json.Unmarshal(puts[0].Body, &body))
 	annotations := body["metadata"].(map[string]any)["annotations"].(map[string]any)
 	assert.Equal(t, map[string]any{"dash0.com/folder-path": "/checkout"}, annotations)
+}
+
+// The judge uses the score levels as its rubric, so an export that lost them
+// would leave the eval without a rubric on the next update.
+func TestGetThenUpdateEval_KeepsNumericScoreLevels(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	output := `{"kind": "numeric", "spec": {"threshold": 0.5, "levels": [
+		{"value": 0, "label": "Off topic"},
+		{"value": 0.333, "label": "Mentions the topic"},
+		{"value": 0.667, "label": "Answers part of the question"},
+		{"value": 1, "label": "Answers the question"}]}}`
+	fixture, err := os.ReadFile(filepath.Join(testutil.FixturesDir(), testutil.FixtureEvalsGetSuccess))
+	require.NoError(t, err)
+	stored := strings.Replace(string(fixture), `"kind": "boolean"`, output[1:len(output)-1], 1)
+	require.NotEqual(t, string(fixture), stored)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, pathByOrigin, testutil.MockResponse{StatusCode: http.StatusOK, Body: json.RawMessage(stored), Validator: testutil.RequireHeaders})
+	server.On(http.MethodPut, pathByOrigin, testutil.MockResponse{StatusCode: http.StatusOK, Body: json.RawMessage(stored), Validator: testutil.RequireHeaders})
+
+	exported, _, err := runCmd(t, server.URL, "get", evalOrigin, "-o", "yaml")
+	require.NoError(t, err)
+	_, _, err = runCmd(t, server.URL, "update", "-f", writeYAML(t, exported))
+	require.NoError(t, err)
+
+	puts := requestsFor(server, http.MethodPut, pathByOrigin)
+	require.Len(t, puts, 1)
+	var body dash0api.GenerativeAiEvaluationDefinition
+	require.NoError(t, json.Unmarshal(puts[0].Body, &body))
+	sent, err := body.Spec.Judge.Output.MarshalJSON()
+	require.NoError(t, err)
+	assert.JSONEq(t, output, string(sent))
 }
 
 func TestUpdateEval_UnchangedDocumentReportsNoChanges(t *testing.T) {
