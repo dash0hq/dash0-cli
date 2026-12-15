@@ -47,6 +47,7 @@ func TestNewClientFromContext_AcceptsEveryApiTokenFormat(t *testing.T) {
 		"auth_test-token-12345",
 		"dash0_at_test-token-12345",
 		"dash0_sk_test-token-12345",
+		"dash0_xx_future-token-type",
 	}
 	for _, token := range tokens {
 		t.Run(token, func(t *testing.T) {
@@ -57,21 +58,17 @@ func TestNewClientFromContext_AcceptsEveryApiTokenFormat(t *testing.T) {
 	}
 }
 
-const publicTokenError = "public tokens (dash0_pk_) only send Web SDK data, and the Dash0 API rejects them"
-
 func TestNewClientFromContext_RejectsPublicToken(t *testing.T) {
 	client, err := NewClientFromContext(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
-	require.Error(t, err)
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
 	assert.Nil(t, client)
-	assert.Contains(t, err.Error(), publicTokenError)
-	assert.Contains(t, err.Error(), "Use a secret token (dash0_sk_ or auth_)")
+	assert.Contains(t, err.Error(), "use a secret token (dash0_sk_ or auth_)")
 }
 
 func TestNewRawHTTPConfig_RejectsPublicToken(t *testing.T) {
 	cfg, err := NewRawHTTPConfig(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
-	require.Error(t, err)
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
 	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), publicTokenError)
 }
 
 func TestNewOtlpClientFromContext_AcceptsPublicToken(t *testing.T) {
@@ -793,4 +790,33 @@ func TestNewRawHTTPConfig_OAuthEmptyProfile_SaysNotLoggedIn(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the active profile is OAuth-typed but not authenticated")
 	assert.NotContains(t, err.Error(), "expired")
+}
+
+func TestFormatAPIError_AppendsClientHint(t *testing.T) {
+	apiErr := &dash0api.APIError{
+		StatusCode: 401,
+		Status:     "401 Unauthorized",
+		Message:    "unauthorized",
+		Hint:       "the auth token does not start with a known Dash0 prefix",
+	}
+
+	result := formatAPIError("authentication failed; check your auth token", apiErr)
+	assert.Equal(t,
+		"authentication failed; check your auth token (status: 401):\n  unauthorized\n"+
+			"Hint: the auth token does not start with a known Dash0 prefix",
+		result.Error())
+}
+
+func TestFormatAPIError_AppendsClientHintWithoutDetail(t *testing.T) {
+	apiErr := &dash0api.APIError{
+		StatusCode: 401,
+		Status:     "401 Unauthorized",
+		Hint:       "the auth token does not start with a known Dash0 prefix",
+	}
+
+	result := formatAPIError("authentication failed; check your auth token", apiErr)
+	assert.Equal(t,
+		"authentication failed; check your auth token (status: 401)\n"+
+			"Hint: the auth token does not start with a known Dash0 prefix",
+		result.Error())
 }

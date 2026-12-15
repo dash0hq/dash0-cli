@@ -7,7 +7,7 @@ toolchain go1.27.3
 require (
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/cli/browser v1.3.0
-	github.com/dash0hq/dash0-api-client-go v1.41.1-0.20261215192415-a3eb723743f1
+	github.com/dash0hq/dash0-api-client-go v1.41.1-0.20261215204502-bb8291b3a7c8
 	github.com/dash0hq/ditt0-cli-design-system/go v0.0.0-20261119130541-a4154f2d775c
 	github.com/google/uuid v1.6.0
 	github.com/muesli/termenv v0.16.0

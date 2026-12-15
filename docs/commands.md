@@ -25,6 +25,7 @@ Each category has distinct patterns for flags, output, and behavior.
 **Authentication commands** populate or revoke the OAuth tokens of a profile.
 A profile can be in one of three auth states: **static** (holds a long-lived `dash0_sk_*` or `auth_*` token), **OAuth-active** (holds a `dash0_at_*` access token and a refresh token; auto-refreshes), or **OAuth-empty** (marked as OAuth but not yet logged in).
 A public `dash0_pk_*` token only sends Web SDK data and the Dash0 API rejects it, so commands that call the API fail on it before sending a request; OTLP send commands do not check it, because ingestion accepts it for Web SDK data.
+Beyond that, the CLI does not check a token's prefix, so a new Dash0 token type works without a CLI upgrade; when the API answers 401 for a token that does not start with `auth_`, `dash0_sk_`, or `dash0_at_`, the error adds a hint saying so.
 `dash0 login` completes in the browser, so it also runs when an AI coding agent hands it to the user, and it never silently mutates a static profile.
 `dash0 logout` clears the OAuth tokens from a profile but keeps the profile shell for re-login.
 

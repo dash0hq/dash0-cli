@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal/confirmation"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -450,8 +451,7 @@ func TestListDashboards_RejectsPublicTokenBeforeAnyRequest(t *testing.T) {
 	testutil.CaptureStdout(t, func() {
 		err = cmd.Execute()
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "the Dash0 API rejects them")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
 	assert.Nil(t, server.LastRequest())
 }
 

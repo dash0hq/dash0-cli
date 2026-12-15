@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-api-client-go/profiles"
 	"github.com/dash0hq/dash0-cli/internal/version"
 )
@@ -74,8 +76,10 @@ func NewRawHTTPConfig(ctx context.Context, apiUrl, authToken string) (*RawHTTPCo
 	if err := checkOAuthEmpty(ctx, profiles.FromContext(ctx), resolvedAuthToken); err != nil {
 		return nil, err
 	}
-	if err := checkNotPublicToken(resolvedAuthToken); err != nil {
-		return nil, err
+	// Raw requests bypass the API client, which rejects public tokens for the
+	// typed commands, so they reuse its error here.
+	if strings.HasPrefix(resolvedAuthToken, dash0api.AuthTokenPrefixPublic) {
+		return nil, dash0api.ErrPublicAuthToken
 	}
 	if cfg := profiles.FromContext(ctx); useProfileProvider(cfg, resolvedAuthToken) {
 		refreshed, err := cfg.AuthTokenProvider().AuthToken(ctx)

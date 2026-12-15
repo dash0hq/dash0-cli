@@ -48,10 +48,6 @@ func NewClientFromContext(ctx context.Context, apiUrl, authToken string) (dash0a
 	if err := checkOAuthEmpty(ctx, cfg, authToken); err != nil {
 		return nil, err
 	}
-	if err := checkNotPublicToken(authToken); err != nil {
-		return nil, err
-	}
-
 	maxRetries, err := ResolveMaxRetries(ctx)
 	if err != nil {
 		return nil, err
@@ -327,19 +323,6 @@ func checkOAuthEmpty(ctx context.Context, cfg *profiles.ResolvedConfiguration, r
 	)
 }
 
-// checkNotPublicToken fails before any request when the token is a public
-// token, which the Dash0 API answers with 401. OTLP clients skip this check,
-// because ingestion accepts public tokens for Web SDK data.
-func checkNotPublicToken(authToken string) error {
-	if !strings.HasPrefix(authToken, dash0api.AuthTokenPrefixPublic) {
-		return nil
-	}
-	return fmt.Errorf(
-		"public tokens (%s) only send Web SDK data, and the Dash0 API rejects them.\nHint: Use a secret token (%s or %s).",
-		dash0api.AuthTokenPrefixPublic, dash0api.AuthTokenPrefixSecret, dash0api.AuthTokenPrefixStatic,
-	)
-}
-
 // checkOAuthOnOtlp refuses to construct an OTLP client whose auth token
 // would be an OAuth-issued access token. The Dash0 OTLP ingress does not
 // (yet) accept OAuth access tokens — it only honors static `dash0_sk_*`
@@ -488,6 +471,8 @@ func HandleAPIError(err error, ctx ...ErrorContext) error {
 // { "error": { "message": ... } } shape) is preferred. When no message was
 // parsed, the raw response body is used as a fallback. When neither is
 // available, only the status line is emitted so the trace ID is still surfaced.
+// A client-side hint, such as an unrecognized token prefix on a 401, follows
+// on its own line.
 func formatAPIError(prefix string, err error) error {
 	var apiErr *dash0api.APIError
 	if !errors.As(err, &apiErr) {
@@ -510,10 +495,14 @@ func formatAPIError(prefix string, err error) error {
 	}
 	statusLine += ")"
 
-	if detail == "" {
-		return fmt.Errorf("%s", statusLine)
+	message := statusLine
+	if detail != "" {
+		message = fmt.Sprintf("%s:\n  %s", statusLine, detail)
 	}
-	return fmt.Errorf("%s:\n  %s", statusLine, detail)
+	if apiErr.Hint != "" {
+		message += "\nHint: " + apiErr.Hint
+	}
+	return errors.New(message)
 }
 
 // IsAlreadyDeleted implements idempotent `delete --force` semantics: when the
