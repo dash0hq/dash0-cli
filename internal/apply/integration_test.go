@@ -4561,3 +4561,80 @@ func TestApply_Dataset_PermissionLevelMatchingStoredBundleIsNoChange(t *testing.
 	assert.Contains(t, output, "no changes")
 	assert.NotContains(t, output, "dataset:createCheckRule")
 }
+
+// apply sends a threshold of 0 to the API, and shows a stored 0 that the file
+// leaves out as a change, because $__threshold reads it.
+func TestApply_CheckRuleZeroThreshold(t *testing.T) {
+	const ruleID = "zero-threshold-rule"
+	const base = "kind: CheckRule\nid: " + ruleID + "\nname: g - zero\nexpression: up > $__threshold\n"
+	const crd = "apiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: zero\n  labels:\n    dash0.com/id: " + ruleID + "\nspec:\n  groups:\n    - name: g\n      rules:\n        - alert: zero\n          expr: up > $__threshold\n"
+	zero := 0.0
+	id := ruleID
+	enabled := true
+	stored := dash0api.PrometheusAlertRule{
+		Id:         &id,
+		Name:       "g - zero",
+		Enabled:    &enabled,
+		Expression: "up > $__threshold",
+		Thresholds: &dash0api.CheckThresholds{Failed: &zero},
+	}
+	withoutThresholds := stored
+	withoutThresholds.Thresholds = nil
+	cases := map[string]struct {
+		doc        string
+		wantOut    string
+		wantInBody bool
+		written    dash0api.PrometheusAlertRule
+		rejected   bool
+	}{
+		"0 in the file is sent": {doc: base + "thresholds:\n  failed: 0\n", wantOut: "no changes", wantInBody: true, written: stored},
+		// The API rejects a $__threshold expression without a threshold, see
+		// https://github.com/dash0hq/dash0-api-client-go/pull/107. apply prints
+		// no diff for a failed write; TestDiff_CheckRuleZeroThreshold shows
+		// the stored 0 as removed for the same file.
+		"stored 0 left out is rejected": {doc: base, written: withoutThresholds, rejected: true},
+		"PrometheusRule 0 annotation is sent": {
+			doc:        crd + "          annotations:\n            dash0-threshold-critical: \"0\"\n",
+			wantOut:    "no changes",
+			wantInBody: true,
+			written:    stored,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodGet, apiPathCheckRules+"/"+ruleID, testutil.MockResponse{StatusCode: http.StatusOK, Body: stored, Validator: testutil.RequireHeaders})
+			put := testutil.MockResponse{StatusCode: http.StatusOK, Body: c.written, Validator: testutil.RequireHeaders}
+			if c.rejected {
+				put = testutil.MockResponse{
+					StatusCode: http.StatusBadRequest,
+					Body:       map[string]any{"error": map[string]any{"code": 400, "message": "The submitted check rule uses $__threshold in its expression but defines no thresholds."}},
+					Validator:  testutil.RequireHeaders,
+				}
+			}
+			server.OnPattern(http.MethodPut, checkRuleIDPattern, put)
+
+			output, err := runApplyDoc(t, server.URL, c.doc)
+
+			if c.rejected {
+				require.Error(t, err, output)
+				assert.Contains(t, err.Error(), "uses $__threshold in its expression but defines no thresholds")
+			} else {
+				require.NoError(t, err, output)
+				assert.Contains(t, output, c.wantOut)
+			}
+			sentPut := findRequest(server.Requests(), http.MethodPut, apiPathCheckRules)
+			require.NotNil(t, sentPut, "expected a PUT for the check rule")
+			var sent dash0api.PrometheusAlertRule
+			require.NoError(t, json.Unmarshal(sentPut.Body, &sent))
+			if c.wantInBody {
+				require.NotNil(t, sent.Thresholds, "the 0 threshold must reach the API")
+				require.NotNil(t, sent.Thresholds.Failed)
+				assert.Zero(t, *sent.Thresholds.Failed)
+			} else if sent.Thresholds != nil {
+				assert.Nil(t, sent.Thresholds.Failed, "a threshold the file leaves out must not be sent")
+			}
+		})
+	}
+}

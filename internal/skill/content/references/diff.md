@@ -26,8 +26,8 @@ With a token that can only see some datasets, `diff` cannot tell a dataset that 
 The comparison is semantic, not a raw text diff.
 Key order, duration formatting (`2m` and `2m0s` are the same value), int-vs-float differences between YAML and JSON, and API-populated defaults absent from the local document never count as a change.
 Slice order is ignored only for fields that are sets, such as `spec.permissions`, notification channels, and synthetic check locations; reordering any other list, such as `spec.filter`, is a change.
-For check rules, `dash0-enabled: "true"` is treated as absent, because the Prometheus YAML conversion omits it.
-A `dash0-threshold-critical` or `dash0-threshold-degraded` of `"0"` is a real threshold, so it counts as a change against no threshold.
+For check rules, `dash0-enabled: "true"` is treated as absent, because the Prometheus YAML conversion omits that default.
+A threshold of `0` is a value, not a default, because the expression reads it through `$__threshold`, so a stored `0` that the local document leaves out, or sets on the other tier, is a change.
 For datasets, a `spec` field left out of the file keeps its stored value, so it does not show as removed.
 For teams, stored member ids are compared as email addresses, so a file that lists emails matches.
 Fields the API adds on write, such as the `dash0.com/source` label, the `dash0.com/enabled: "true"` annotation, and a check rule's default `enabled` and `interval`, do not count as a change when the local document leaves them out.

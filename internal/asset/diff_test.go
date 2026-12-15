@@ -382,11 +382,9 @@ func TestPrintDiff_CheckRule_DurationFormatRealChange_Detected(t *testing.T) {
 	assert.NotEmpty(t, text, "a genuinely different duration must not be swallowed by the format-tolerant comparison")
 }
 
-// TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges pins that
-// setting a check rule annotation to the value the Dash0 JSON -> Prometheus
-// YAML conversion omits by default (dash0-enabled: "true") is treated as
-// equivalent to omitting it.
-func TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges(t *testing.T) {
+// The Dash0 JSON -> Prometheus YAML conversion omits dash0-enabled: "true",
+// so setting it is equivalent to omitting it.
+func TestPrintDiff_CheckRule_EnabledDefaultAnnotation_NoChanges(t *testing.T) {
 	dashcolor.NoColor = true
 	defer func() { dashcolor.NoColor = false }()
 
@@ -394,19 +392,14 @@ func TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges(t *testing.T) {
 		Name:       "High Error Rate",
 		Expression: "rate(errors[5m]) > 0.1",
 		Annotations: &dash0api.PrometheusAlertRule_Annotations{
-			AdditionalProperties: map[string]string{
-				"summary":       "Test summary",
-				"dash0-enabled": "true",
-			},
+			AdditionalProperties: map[string]string{"summary": "Test summary", "dash0-enabled": "true"},
 		},
 	}
 	after := &dash0api.PrometheusAlertRule{
 		Name:       "High Error Rate",
 		Expression: "rate(errors[5m]) > 0.1",
 		Annotations: &dash0api.PrometheusAlertRule_Annotations{
-			AdditionalProperties: map[string]string{
-				"summary": "Test summary",
-			},
+			AdditionalProperties: map[string]string{"summary": "Test summary"},
 		},
 	}
 
@@ -416,26 +409,52 @@ func TestPrintDiff_CheckRule_DefaultAnnotationValues_NoChanges(t *testing.T) {
 	assert.Contains(t, buf.String(), `Check rule "High Error Rate": no changes`)
 }
 
-func TestPrintDiff_CheckRule_ZeroThresholdIsAChange(t *testing.T) {
-	dashcolor.NoColor = true
-	defer func() { dashcolor.NoColor = false }()
-
-	before := &dash0api.PrometheusAlertRule{
-		Name:       "High Error Rate",
-		Expression: "rate(errors[5m]) > $__threshold",
-		Annotations: &dash0api.PrometheusAlertRule_Annotations{
-			AdditionalProperties: map[string]string{"dash0-threshold-critical": "0"},
+// A threshold of 0 is a real value that $__threshold uses, so a stored 0 that
+// the local file leaves out, or moves to the other tier, is drift.
+func TestUnifiedDiff_CheckRule_ZeroThresholdIsAValue(t *testing.T) {
+	zero := 0.0
+	rule := func(thresholds *dash0api.CheckThresholds, annotations map[string]string) *dash0api.PrometheusAlertRule {
+		r := &dash0api.PrometheusAlertRule{Name: "rule", Expression: "up > $__threshold", Thresholds: thresholds}
+		if annotations != nil {
+			r.Annotations = &dash0api.PrometheusAlertRule_Annotations{AdditionalProperties: annotations}
+		}
+		return r
+	}
+	cases := map[string]struct {
+		stored, local *dash0api.PrometheusAlertRule
+		wantDrift     bool
+	}{
+		"failed 0 stored, left out locally": {
+			stored:    rule(&dash0api.CheckThresholds{Failed: &zero}, nil),
+			local:     rule(nil, nil),
+			wantDrift: true,
+		},
+		"failed 0 stored, degraded 0 locally": {
+			stored:    rule(&dash0api.CheckThresholds{Failed: &zero}, nil),
+			local:     rule(&dash0api.CheckThresholds{Degraded: &zero}, nil),
+			wantDrift: true,
+		},
+		"critical annotation 0 stored, left out locally": {
+			stored:    rule(nil, map[string]string{"dash0-threshold-critical": "0"}),
+			local:     rule(nil, nil),
+			wantDrift: true,
+		},
+		"failed 0 on both sides": {
+			stored: rule(&dash0api.CheckThresholds{Failed: &zero}, nil),
+			local:  rule(&dash0api.CheckThresholds{Failed: &zero}, nil),
 		},
 	}
-	after := &dash0api.PrometheusAlertRule{
-		Name:       "High Error Rate",
-		Expression: "rate(errors[5m]) > $__threshold",
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			text, err := UnifiedDiff("Check rule", tc.stored, tc.local)
+			require.NoError(t, err)
+			if tc.wantDrift {
+				assert.NotEmpty(t, text)
+			} else {
+				assert.Empty(t, text)
+			}
+		})
 	}
-
-	var buf bytes.Buffer
-	err := PrintDiff(&buf, "Check rule", "High Error Rate", before, after)
-	require.NoError(t, err)
-	assert.Contains(t, buf.String(), `-  dash0-threshold-critical: "0"`)
 }
 
 // TestPrintDiff_CheckRule_SharingChangeDetected pins that check rules use
