@@ -2146,7 +2146,7 @@ Every `spec` field is optional: a field left out on create takes the server defa
 `spec.retention` sets how long each signal is kept (`traces`, `logs`, `metrics`, `profiles`, `webEvents`, `sessionReplays`).
 A retention class is the total number of days: `30d`, `60d`, `90d`, `120d`, `210d`, or `390d`.
 `spec.privacy` sets IP address storage, geolocation storage, and redaction.
-`spec.processing` sets span-event conversion, semantic convention upgrades, and darkplane opt-ins.
+`spec.processing` sets span-event conversion, semantic convention upgrades, and AI SDLC opt-ins.
 A dataset document has no telemetry filters; spam filters own them.
 
 `spec.permissions` grants access to a role, a team (`teamId`), or a user (`userId`).
