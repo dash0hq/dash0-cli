@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -319,6 +320,126 @@ spec:
 
 	require.NoError(t, cmdErr)
 	assert.Contains(t, output, "No differences")
+}
+
+func TestDiff_SLOBuiltInCheckRuleAnnotationsAfterApply(t *testing.T) {
+	const sloTemplate = `apiVersion: openslo.com/v1
+kind: SLO
+metadata:
+  name: checkout-availability
+  labels:
+    dash0.com/origin: checkout-slo
+  annotations:
+    dash0.com/display-name: Checkout availability
+    dash0.com/enable-default-check-rules: "false"%s
+spec:
+  service: checkout
+  budgetingMethod: Occurrences
+  objectives:
+    - target: 0.99
+`
+	tests := []struct {
+		name           string
+		readOnlyInFile string
+	}{
+		{name: "hand-written file"},
+		{
+			name: "exported file",
+			readOnlyInFile: `
+    dash0.com/built-in-alert-enabled: "true"
+    dash0.com/window-start: "2026-11-01T09:00:00Z"`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+			const sloPath = "/api/slos/checkout-slo"
+			yamlFile := filepath.Join(t.TempDir(), "slo.yaml")
+			require.NoError(t, os.WriteFile(yamlFile, []byte(fmt.Sprintf(sloTemplate, tc.readOnlyInFile)), 0644))
+
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			serveStoredSLO(t, server, sloPath)
+
+			applyCmd := apply.NewApplyCmd()
+			applyCmd.SetArgs([]string{"-f", yamlFile, "--api-url", server.URL, "--auth-token", testAuthToken})
+			var applyErr error
+			applyOutput := testutil.CaptureStdout(t, func() { applyErr = applyCmd.Execute() })
+			require.NoError(t, applyErr, applyOutput)
+
+			puts := server.RequestBodies(t, http.MethodPut, sloPath)
+			require.Len(t, puts, 1)
+			sentAnnotations, ok := puts[0]["metadata"].(map[string]any)["annotations"].(map[string]any)
+			require.True(t, ok, "the PUT body must carry metadata.annotations")
+			assert.Equal(t, "false", sentAnnotations["dash0.com/enable-default-check-rules"])
+			assert.NotContains(t, sentAnnotations, "dash0.com/built-in-alert-enabled")
+			assert.NotContains(t, sentAnnotations, "dash0.com/window-start")
+
+			output, err := runDiffCmd(t, "-f", yamlFile, "--api-url", server.URL)
+
+			require.NoError(t, err, output)
+			assert.Contains(t, output, "No differences")
+			assert.NotContains(t, output, "dash0.com/built-in-alert-enabled")
+			assert.NotContains(t, output, "dash0.com/window-start")
+		})
+	}
+}
+
+func serveStoredSLO(t *testing.T, server *testutil.MockServer, path string) {
+	t.Helper()
+	var mu sync.Mutex
+	var stored map[string]any
+	server.OnDefault(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPut:
+			var slo map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&slo); err != nil {
+				t.Errorf("decode PUT body: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			metadata, ok := slo["metadata"].(map[string]any)
+			if !ok {
+				t.Errorf("PUT body has no metadata: %v", slo)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			labels, _ := metadata["labels"].(map[string]any)
+			if labels == nil {
+				labels = map[string]any{}
+			}
+			labels["dash0.com/id"] = "slo_01kyn68gwrf22afc4vc9xjdtg5"
+			labels["dash0.com/version"] = "1"
+			labels["dash0.com/dataset"] = "default"
+			metadata["labels"] = labels
+			annotations, _ := metadata["annotations"].(map[string]any)
+			if annotations == nil {
+				annotations = map[string]any{}
+			}
+			annotations["dash0.com/built-in-alert-enabled"] = "false"
+			annotations["dash0.com/window-start"] = "2026-12-01T09:00:00Z"
+			annotations["dash0.com/created-at"] = "2026-12-01T09:00:00Z"
+			annotations["dash0.com/updated-at"] = "2026-12-01T09:00:00Z"
+			metadata["annotations"] = annotations
+			stored = slo
+		case http.MethodGet:
+			if stored == nil {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": 404, "message": "not found"}})
+				return
+			}
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(stored)
+	})
 }
 
 func runDiffCmd(t *testing.T, args ...string) (string, error) {

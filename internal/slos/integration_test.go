@@ -273,6 +273,41 @@ func TestGetSLO_YAMLFormat(t *testing.T) {
 	assert.Contains(t, output, "apiVersion: openslo.com/v1")
 }
 
+func TestGetSLO_BuiltInCheckRuleAnnotations(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, sloIDPattern, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		Body: map[string]any{
+			"apiVersion": "openslo.com/v1",
+			"kind":       "SLO",
+			"metadata": map[string]any{
+				"name":   "checkout-availability",
+				"labels": map[string]any{"dash0.com/id": testSLOID, "dash0.com/origin": testSLOOrigin},
+				"annotations": map[string]any{
+					"dash0.com/enable-default-check-rules": "false",
+					"dash0.com/built-in-alert-enabled":     "false",
+				},
+			},
+			"spec": map[string]any{"service": "checkout", "budgetingMethod": "Occurrences"},
+		},
+		Validator: testutil.RequireHeaders,
+	})
+
+	cmd := NewSlosCmd()
+	cmd.SetArgs([]string{"get", testSLOOrigin, "--api-url", server.URL, "--auth-token", testAuthToken, "-o", "yaml"})
+
+	var err error
+	output := testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+
+	require.NoError(t, err)
+	assert.Contains(t, output, `dash0.com/enable-default-check-rules: "false"`)
+	assert.Contains(t, output, `dash0.com/built-in-alert-enabled: "false"`)
+}
+
 func TestGetSLO_DefaultFormat(t *testing.T) {
 	testutil.SetupTestEnv(t)
 

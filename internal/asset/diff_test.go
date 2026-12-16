@@ -709,6 +709,81 @@ func TestPrintDiff_SLO_RealSpecChangeStillDiffs(t *testing.T) {
 	assert.Contains(t, buf.String(), "checkout-v2")
 }
 
+func TestUnifiedDiff_SLOBuiltInCheckRuleAnnotations(t *testing.T) {
+	const storedJSON = `{
+		"apiVersion": "openslo.com/v1",
+		"kind": "SLO",
+		"metadata": {
+			"name": "checkout-availability",
+			"labels": {"dash0.com/id": "slo_01kyn68gwrf22afc4vc9xjdtg5", "dash0.com/origin": "checkout-slo"},
+			"annotations": {
+				"dash0.com/display-name": "Checkout availability",
+				"dash0.com/enable-default-check-rules": "false",
+				"dash0.com/built-in-alert-enabled": "false",
+				"dash0.com/window-start": "2026-12-01T09:00:00Z"
+			}
+		},
+		"spec": {"service": "checkout", "budgetingMethod": "Occurrences"}
+	}`
+	const fileTemplate = `{
+		"apiVersion": "openslo.com/v1",
+		"kind": "SLO",
+		"metadata": {
+			"name": "checkout-availability",
+			"labels": {"dash0.com/origin": "checkout-slo"},
+			"annotations": {
+				"dash0.com/display-name": "Checkout availability",
+				"dash0.com/enable-default-check-rules": %q%s
+			}
+		},
+		"spec": {"service": "checkout", "budgetingMethod": "Occurrences"}
+	}`
+
+	tests := []struct {
+		name           string
+		enableInFile   string
+		readOnlyInFile string
+		wantDiffLines  []string
+	}{
+		{
+			name:         "unchanged enable annotation",
+			enableInFile: "false",
+		},
+		{
+			name:           "exported read-only annotations",
+			enableInFile:   "false",
+			readOnlyInFile: `, "dash0.com/built-in-alert-enabled": "true", "dash0.com/window-start": "2026-11-01T09:00:00Z"`,
+		},
+		{
+			name:         "changed enable annotation",
+			enableInFile: "true",
+			wantDiffLines: []string{
+				`-    dash0.com/enable-default-check-rules: "false"`,
+				`+    dash0.com/enable-default-check-rules: "true"`,
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var stored, file dash0api.SloDefinition
+			require.NoError(t, json.Unmarshal([]byte(storedJSON), &stored))
+			require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(fileTemplate, tc.enableInFile, tc.readOnlyInFile)), &file))
+
+			text, err := UnifiedDiff("SLO", &stored, &file)
+			require.NoError(t, err)
+
+			assert.NotContains(t, text, "dash0.com/built-in-alert-enabled")
+			assert.NotContains(t, text, "dash0.com/window-start")
+			if len(tc.wantDiffLines) == 0 {
+				assert.Empty(t, text)
+			}
+			for _, line := range tc.wantDiffLines {
+				assert.Contains(t, text, line)
+			}
+		})
+	}
+}
+
 // TestPrintDiff_TimeSeriesAggregation_VersionBumpIsNotAChange pins the
 // marshalForDiff case for this kind. The server increments dash0.com/version
 // on every PUT, so without stripping it, a reapply of unchanged content would
