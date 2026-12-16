@@ -50,7 +50,7 @@ buildGo127Module (finalAttrs: {
   # replaced with the real hash: build once, then copy the `got: sha256-...`
   # value from the resulting hash-mismatch error into this field. Re-run after
   # any change to go.mod / go.sum. See the README's "Install with Nix" section.
-  vendorHash = "sha256-5pklU753+4wtL9P1RxxFUAL3VqhTUJfqu8tHEX26aMg=";
+  vendorHash = "sha256-yv7O0W/Vgspi3yTrX68irkc7XzbkaW8BTjQntGaRlfI=";
 
   # Only the CLI entrypoint is a `main` package; building it explicitly avoids
   # compiling test-only helpers into the output.
