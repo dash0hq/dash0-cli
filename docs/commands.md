@@ -2631,7 +2631,7 @@ Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inlin
 So one document body can be applied through the CLI, the Terraform provider, or `kubectl apply`.
 
 Operator [0.156.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.156.0) added the CRD, which accepts only a `ratioMetric` SLO with `Occurrences` budgeting.
-From operator [OPERATOR_RELEASE_TBD](https://github.com/dash0hq/dash0-operator/releases/tag/OPERATOR_RELEASE_TBD), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting, so `kubectl apply` works for both kinds of SLO.
+From operator [0.166.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.166.0), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting, so `kubectl apply` works for both kinds of SLO.
 
 ### Eval documents (experimental)
 
