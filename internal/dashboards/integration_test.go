@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal/confirmation"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -412,6 +413,46 @@ func TestListDashboards_RequestRecording(t *testing.T) {
 	assert.Equal(t, apiPathDashboards, req.Path)
 	assert.Contains(t, req.Query, "dataset=my-dataset")
 	assert.True(t, strings.HasPrefix(req.Header.Get("Authorization"), "Bearer "))
+}
+
+func TestListDashboards_SendsSecretToken(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, apiPathDashboards, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureListEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := NewDashboardsCmd()
+	cmd.SetArgs([]string{"list", "--api-url", server.URL, "--auth-token", "dash0_sk_test_token"})
+
+	var err error
+	testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.NoError(t, err)
+
+	req := server.LastRequest()
+	require.NotNil(t, req)
+	assert.Equal(t, "Bearer dash0_sk_test_token", req.Header.Get("Authorization"))
+}
+
+func TestListDashboards_RejectsPublicTokenBeforeAnyRequest(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+
+	cmd := NewDashboardsCmd()
+	cmd.SetArgs([]string{"list", "--api-url", server.URL, "--auth-token", "dash0_pk_test_token"})
+
+	var err error
+	testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+	assert.Nil(t, server.LastRequest())
 }
 
 // TestDeleteDashboard_Success covers the happy path with --force set.

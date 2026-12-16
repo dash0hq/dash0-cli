@@ -5,14 +5,14 @@
 #
 # Required environment variables:
 #   DASH0_API_URL    - The Dash0 API base URL (e.g., https://api.eu-west-1.aws.dash0.com)
-#   DASH0_AUTH_TOKEN - The authentication token (must start with 'auth_')
+#   DASH0_AUTH_TOKEN - The authentication token (must start with 'dash0_sk_' or 'auth_')
 #
 # Optional environment variables:
 #   DASH0_DATASET    - The dataset to use (default: 'default')
 #
 # Usage:
 #   export DASH0_API_URL='https://api.eu-west-1.aws.dash0.com'
-#   export DASH0_AUTH_TOKEN='auth_your_token_here'
+#   export DASH0_AUTH_TOKEN='dash0_sk_your_token_here'
 #   ./generate_all.sh
 #
 # To generate only specific resource types, run the individual scripts:
@@ -35,7 +35,7 @@ if [[ -z "${DASH0_API_URL:-}" ]]; then
     echo "" >&2
     echo "Usage:" >&2
     echo "  export DASH0_API_URL='https://api.eu-west-1.aws.dash0.com'" >&2
-    echo "  export DASH0_AUTH_TOKEN='auth_your_token_here'" >&2
+    echo "  export DASH0_AUTH_TOKEN='dash0_sk_your_token_here'" >&2
     echo "  $0" >&2
     exit 1
 fi

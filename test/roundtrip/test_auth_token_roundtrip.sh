@@ -56,7 +56,7 @@ if ! CREATE_OUTPUT=$("$DASH0" -X auth-tokens create -f "$FIXTURE" --secret-file 
 fi
 CREATED=1
 echo "$CREATE_OUTPUT"
-if echo "$CREATE_OUTPUT" | grep -q "auth_"; then
+if echo "$CREATE_OUTPUT" | grep -qE "auth_|dash0_sk_"; then
   echo "FAIL: create output contains a secret"
   exit 1
 fi
@@ -65,7 +65,7 @@ if [ "$MODE" != "600" ]; then
   echo "FAIL: expected secret file mode 600, got $MODE"
   exit 1
 fi
-if ! grep -q "^auth_" "$SECRET_FILE"; then
+if ! grep -qE "^(dash0_sk_|auth_)" "$SECRET_FILE"; then
   echo "FAIL: secret file does not hold an auth token"
   exit 1
 fi

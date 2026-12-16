@@ -48,7 +48,6 @@ func NewClientFromContext(ctx context.Context, apiUrl, authToken string) (dash0a
 	if err := checkOAuthEmpty(ctx, cfg, authToken); err != nil {
 		return nil, err
 	}
-
 	maxRetries, err := ResolveMaxRetries(ctx)
 	if err != nil {
 		return nil, err
@@ -137,6 +136,12 @@ func ResolveOtlpCredentials(ctx context.Context, otlpUrl, authToken string) (str
 	}
 	if finalAuthToken == "" {
 		return "", "", fmt.Errorf("auth-token is required; provide it as a flag, environment variable, or configure a profile")
+	}
+	// Ingestion keeps a public token's data only when it comes from the Dash0
+	// Web SDK, and debuginfo uploads need ingest:debuginfo, which a public token
+	// lacks, so anything the CLI sends with one would be dropped.
+	if strings.HasPrefix(finalAuthToken, dash0api.AuthTokenPrefixPublic) {
+		return "", "", dash0api.ErrPublicAuthToken
 	}
 
 	return finalOtlpUrl, finalAuthToken, nil
@@ -263,7 +268,7 @@ func useProfileProvider(cfg *profiles.ResolvedConfiguration, resolvedAuthToken s
 // for as long as the client is in use. An access token is valid for 15 minutes,
 // so a token frozen at construction breaks any command that outlives it.
 // Anything else authenticates with the resolved token directly, because a
-// static auth_* token does not expire.
+// static dash0_sk_* or auth_* token does not expire.
 //
 // The profile lookup does not refresh the token, so the provider is asked for
 // one here: a rejected refresh token then fails with the re-authentication
@@ -326,8 +331,8 @@ func checkOAuthEmpty(ctx context.Context, cfg *profiles.ResolvedConfiguration, r
 
 // checkOAuthOnOtlp refuses to construct an OTLP client whose auth token
 // would be an OAuth-issued access token. The Dash0 OTLP ingress does not
-// (yet) accept OAuth access tokens — it only honors static `auth_*`
-// tokens — so a `dash0 logs send` or `dash0 spans send` driven from an
+// (yet) accept OAuth access tokens — it only honors static `dash0_sk_*`
+// and `auth_*` tokens — so a `dash0 logs send` or `dash0 spans send` driven from an
 // OAuth profile would otherwise emit a noisy 401 from the server with no
 // hint at the actual root cause. Fail upfront with a copy-pasteable
 // recovery path instead.
@@ -335,7 +340,7 @@ func checkOAuthEmpty(ctx context.Context, cfg *profiles.ResolvedConfiguration, r
 // Mirrors checkOAuthEmpty's escape-hatch rules: an explicit
 // DASH0_AUTH_TOKEN env var or a per-command --auth-token flag override
 // shadows the OAuth state and is trusted as-is. That keeps the
-// "set DASH0_AUTH_TOKEN to a static auth_* token" workaround working
+// "set DASH0_AUTH_TOKEN to a static dash0_sk_* or auth_* token" workaround working
 // without forcing the user to convert the whole profile.
 func checkOAuthOnOtlp(ctx context.Context, cfg *profiles.ResolvedConfiguration, resolvedAuthToken string) error {
 	if cfg == nil || cfg.OAuth() == nil {
@@ -360,7 +365,7 @@ func checkOAuthOnOtlp(ctx context.Context, cfg *profiles.ResolvedConfiguration, 
 	if agentmode.Enabled {
 		return fmt.Errorf(
 			"OTLP ingestion does not accept OAuth access tokens; %s is OAuth-typed.\n"+
-				"Hint: Ask the user to set DASH0_AUTH_TOKEN to a static `auth_*` token in the environment the agent runs in; "+
+				"Hint: Ask the user to set DASH0_AUTH_TOKEN to a static `dash0_sk_*` or `auth_*` token in the environment the agent runs in; "+
 				"do not ask for the token in the conversation or pass it on the command line.",
 			config.ProfileDisplayName(displayName),
 		)
@@ -472,6 +477,8 @@ func HandleAPIError(err error, ctx ...ErrorContext) error {
 // { "error": { "message": ... } } shape) is preferred. When no message was
 // parsed, the raw response body is used as a fallback. When neither is
 // available, only the status line is emitted so the trace ID is still surfaced.
+// A client-side hint, such as an unrecognized token prefix on a 401, follows
+// on its own line.
 func formatAPIError(prefix string, err error) error {
 	var apiErr *dash0api.APIError
 	if !errors.As(err, &apiErr) {
@@ -494,10 +501,14 @@ func formatAPIError(prefix string, err error) error {
 	}
 	statusLine += ")"
 
-	if detail == "" {
-		return fmt.Errorf("%s", statusLine)
+	message := statusLine
+	if detail != "" {
+		message = fmt.Sprintf("%s:\n  %s", statusLine, detail)
 	}
-	return fmt.Errorf("%s:\n  %s", statusLine, detail)
+	if apiErr.Hint != "" {
+		message += "\nHint: " + apiErr.Hint
+	}
+	return errors.New(message)
 }
 
 // IsAlreadyDeleted implements idempotent `delete --force` semantics: when the

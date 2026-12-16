@@ -3,7 +3,7 @@
 #
 # Required environment variables:
 #   DASH0_API_URL   - The Dash0 API base URL (e.g., https://api.eu-west-1.aws.dash0.com)
-#   DASH0_AUTH_TOKEN - The authentication token (must start with 'auth_')
+#   DASH0_AUTH_TOKEN - The authentication token (must start with 'dash0_sk_' or 'auth_')
 #
 # Optional environment variables:
 #   DASH0_DATASET   - The dataset to use (default: 'default')
@@ -22,8 +22,8 @@ validate_env() {
         exit 1
     fi
 
-    if [[ ! "${DASH0_AUTH_TOKEN}" =~ ^auth_ ]]; then
-        echo "Error: DASH0_AUTH_TOKEN must start with 'auth_'" >&2
+    if [[ ! "${DASH0_AUTH_TOKEN}" =~ ^(dash0_sk_|auth_) ]]; then
+        echo "Error: DASH0_AUTH_TOKEN must be a secret token starting with 'dash0_sk_' or 'auth_'" >&2
         exit 1
     fi
 }

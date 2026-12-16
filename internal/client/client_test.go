@@ -42,6 +42,54 @@ func TestNewClientFromContext_WithOverrides(t *testing.T) {
 	assert.NotNil(t, client)
 }
 
+func TestNewClientFromContext_AcceptsEveryApiTokenFormat(t *testing.T) {
+	tokens := []string{
+		"auth_test-token-12345",
+		"dash0_at_test-token-12345",
+		"dash0_sk_test-token-12345",
+		"dash0_xx_future-token-type",
+	}
+	for _, token := range tokens {
+		t.Run(token, func(t *testing.T) {
+			client, err := NewClientFromContext(context.Background(), "https://api.test.dash0.com", token)
+			require.NoError(t, err)
+			assert.NotNil(t, client)
+		})
+	}
+}
+
+func TestNewClientFromContext_RejectsPublicToken(t *testing.T) {
+	client, err := NewClientFromContext(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+	assert.Nil(t, client)
+	assert.Contains(t, err.Error(), "use a secret token (dash0_sk_ or auth_)")
+}
+
+func TestNewRawHTTPConfig_RejectsPublicToken(t *testing.T) {
+	cfg, err := NewRawHTTPConfig(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+	assert.Nil(t, cfg)
+	assert.True(t, strings.HasPrefix(err.Error(), "failed to create API client: dash0: public tokens"), err.Error())
+}
+
+func TestNewOtlpClientFromContext_RejectsPublicToken(t *testing.T) {
+	client, err := NewOtlpClientFromContext(context.Background(), "https://ingress.test.dash0.com", "dash0_pk_test-token-12345")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+	assert.Nil(t, client)
+}
+
+func TestResolveOtlpCredentials_RejectsPublicToken(t *testing.T) {
+	_, _, err := ResolveOtlpCredentials(context.Background(), "https://ingress.test.dash0.com", "dash0_pk_test-token-12345")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+}
+
+func TestResolveOtlpCredentials_AcceptsSecretToken(t *testing.T) {
+	otlpUrl, token, err := ResolveOtlpCredentials(context.Background(), "https://ingress.test.dash0.com", "dash0_sk_test-token-12345")
+	require.NoError(t, err)
+	assert.Equal(t, "https://ingress.test.dash0.com", otlpUrl)
+	assert.Equal(t, "dash0_sk_test-token-12345", token)
+}
+
 func TestNewClientFromContext_MissingConfig(t *testing.T) {
 	os.Unsetenv("DASH0_API_URL")
 	os.Unsetenv("DASH0_AUTH_TOKEN")
@@ -755,4 +803,33 @@ func TestNewRawHTTPConfig_OAuthEmptyProfile_SaysNotLoggedIn(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the active profile is OAuth-typed but not authenticated")
 	assert.NotContains(t, err.Error(), "expired")
+}
+
+func TestFormatAPIError_AppendsClientHint(t *testing.T) {
+	apiErr := &dash0api.APIError{
+		StatusCode: 401,
+		Status:     "401 Unauthorized",
+		Message:    "unauthorized",
+		Hint:       "the auth token does not start with a known Dash0 prefix",
+	}
+
+	result := formatAPIError("authentication failed; check your auth token", apiErr)
+	assert.Equal(t,
+		"authentication failed; check your auth token (status: 401):\n  unauthorized\n"+
+			"Hint: the auth token does not start with a known Dash0 prefix",
+		result.Error())
+}
+
+func TestFormatAPIError_AppendsClientHintWithoutDetail(t *testing.T) {
+	apiErr := &dash0api.APIError{
+		StatusCode: 401,
+		Status:     "401 Unauthorized",
+		Hint:       "the auth token does not start with a known Dash0 prefix",
+	}
+
+	result := formatAPIError("authentication failed; check your auth token", apiErr)
+	assert.Equal(t,
+		"authentication failed; check your auth token (status: 401)\n"+
+			"Hint: the auth token does not start with a known Dash0 prefix",
+		result.Error())
 }

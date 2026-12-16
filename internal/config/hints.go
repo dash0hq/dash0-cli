@@ -82,7 +82,7 @@ func AgentLoginHint(profileFragment string) string {
 		ask = fmt.Sprintf("Ask the user to type `! %s` in the Claude Code prompt", login)
 	}
 	return ask + ", which opens their browser to log in. " +
-		"To use a static `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; " +
+		"To use a static `dash0_sk_*` or `auth_*` token instead, ask the user to set DASH0_AUTH_TOKEN in the environment the agent runs in; " +
 		"do not ask for the token in the conversation or pass it on the command line."
 }
 

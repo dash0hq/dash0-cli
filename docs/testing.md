@@ -11,7 +11,7 @@ The OpenAPI specification of the Dash0 API is available at `https://api-docs.das
 ## Generating Fixtures
 - Fixture generation scripts are in `internal/testutil/fixtures/scripts/`
 - Scripts follow the naming pattern: `<asset>_<functionality>.fixture.sh`
-- Run all scripts: `DASH0_API_URL='https://api...' DASH0_AUTH_TOKEN='auth_...' ./generate_all.sh`
+- Run all scripts: `DASH0_API_URL='https://api...' DASH0_AUTH_TOKEN='dash0_sk_...' ./generate_all.sh`
 - Scripts output to stdout; redirect to create fixture files
 
 ## Writing Integration Tests
