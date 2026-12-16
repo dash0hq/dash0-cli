@@ -6,6 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.29.0
+
+
+### Enhancements
+
+
+- `login, logout`: Log in from an AI coding agent session: `dash0 login` runs without a terminal, so in Claude Code you can type `! dash0 login` when the agent asks, instead of handing it a static token (#476)
+  When a profile is not logged in or its session expired, agent-mode errors now tell the agent to ask you to run `dash0 login`, and never to ask for a token in the conversation.
+  Creating a profile, or converting a static one to OAuth, needs `--force` where no prompt can be answered; in CI, `dash0 login` still fails at once.
+  Declining the login in the browser leaves the profile as it was, and the error says so instead of showing `access_denied`.
+  Commands run against an active OAuth profile that is not logged in now say so, instead of failing with "auth token is required".
+  In agent mode, `dash0 logout` asks for `--force` only when it would revoke a refresh token.
+  
+
+- `skill`: The dash0-cli Agent Skill (`dash0 skill show`, `dash0 skill install`) gives agents working references instead of dead links, and corrects what it says about deletes and deep links (#477)
+  Asset topics such as `dash0 skill show views` now describe their own kind, including the identifier `create` and `apply` upsert it by, instead of a table of every kind.
+  A reference to content in another topic names the `dash0 skill show <topic>` call that has it.
+  `delete` without `--force` exits 0 for a missing dashboard, check rule, view, spam filter, time series aggregation, sampling rule, or dataset, and `metrics instant` prints a Dash0 deep link; the skill now says so.
+  
+
+- `auth`: Use the new Dash0 secret tokens: every command accepts a `dash0_sk_` token wherever an `auth_` token works (#488)
+  Public website tokens (`dash0_pk_`) only send Web SDK data, and the Dash0 API rejects them.
+  Commands that call the Dash0 API or send data now fail on a public token with a hint to use a secret token, instead of a 401 from the server or data that ingestion drops.
+  The CLI no longer checks token prefixes otherwise, so future Dash0 token types work without a CLI upgrade; for asset, query, and other typed commands, a 401 for a token without a known prefix adds a hint.
+  
+
+- `auth`: A malformed auth token now fails with `dash0: invalid auth token: <reason>` (#494)
+  An auth token that is empty, has leading or trailing whitespace or a newline, or starts with `Bearer ` is reported as an invalid auth token, with the reason.
+  
+
+
+### Bug Fixes
+
+
+- `login`: `dash0 login` reuses the OAuth client it registered for an API URL, instead of registering a new one on almost every run (#481)
+  Before, a cached client was reused only when the callback listener got the same port, so every login, including a declined one, added another "Dash0 CLI" client to your account.
+  When Dash0 no longer accepts the cached client, `dash0 login` registers a new one before it opens the browser, instead of showing an error page and waiting until it times out.
+  
+
+- `check-rules`: `diff`, `apply`, and `update` show a check rule threshold of 0 as a change when the file leaves it out (#485)
+  Before, they reported no changes for a file without the threshold, although the rule's `$__threshold` expression reads the stored 0.
+  
+
+- `datasets`: `datasets get` exports `spec.retention.sessionReplays`, and `datasets update` sends it (#487)
+  Before, the export left out the session replay retention, and an update dropped it from the file, so a change to it showed as no changes.
+  
+
 ## 1.28.0
 
 
