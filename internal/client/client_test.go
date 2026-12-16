@@ -69,12 +69,25 @@ func TestNewRawHTTPConfig_RejectsPublicToken(t *testing.T) {
 	cfg, err := NewRawHTTPConfig(context.Background(), "https://api.test.dash0.com", "dash0_pk_test-token-12345")
 	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
 	assert.Nil(t, cfg)
+	assert.True(t, strings.HasPrefix(err.Error(), "failed to create API client: dash0: public tokens"), err.Error())
 }
 
-func TestNewOtlpClientFromContext_AcceptsPublicToken(t *testing.T) {
+func TestNewOtlpClientFromContext_RejectsPublicToken(t *testing.T) {
 	client, err := NewOtlpClientFromContext(context.Background(), "https://ingress.test.dash0.com", "dash0_pk_test-token-12345")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+	assert.Nil(t, client)
+}
+
+func TestResolveOtlpCredentials_RejectsPublicToken(t *testing.T) {
+	_, _, err := ResolveOtlpCredentials(context.Background(), "https://ingress.test.dash0.com", "dash0_pk_test-token-12345")
+	require.ErrorIs(t, err, dash0api.ErrPublicAuthToken)
+}
+
+func TestResolveOtlpCredentials_AcceptsSecretToken(t *testing.T) {
+	otlpUrl, token, err := ResolveOtlpCredentials(context.Background(), "https://ingress.test.dash0.com", "dash0_sk_test-token-12345")
 	require.NoError(t, err)
-	assert.NotNil(t, client)
+	assert.Equal(t, "https://ingress.test.dash0.com", otlpUrl)
+	assert.Equal(t, "dash0_sk_test-token-12345", token)
 }
 
 func TestNewClientFromContext_MissingConfig(t *testing.T) {

@@ -137,6 +137,12 @@ func ResolveOtlpCredentials(ctx context.Context, otlpUrl, authToken string) (str
 	if finalAuthToken == "" {
 		return "", "", fmt.Errorf("auth-token is required; provide it as a flag, environment variable, or configure a profile")
 	}
+	// Ingestion keeps a public token's data only when it comes from the Dash0
+	// Web SDK, and debuginfo uploads need ingest:debuginfo, which a public token
+	// lacks, so anything the CLI sends with one would be dropped.
+	if strings.HasPrefix(finalAuthToken, dash0api.AuthTokenPrefixPublic) {
+		return "", "", dash0api.ErrPublicAuthToken
+	}
 
 	return finalOtlpUrl, finalAuthToken, nil
 }

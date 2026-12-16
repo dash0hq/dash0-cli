@@ -74,7 +74,7 @@ dash0 logs send "Deployment v1.0 completed" \
 ```
 
 > [!NOTE]
-> `dash0 logs send` — like every OTLP send command — needs a static `dash0_sk_*` or `auth_*` token; the Dash0 OTLP ingress does not accept OAuth access tokens.
+> `dash0 logs send` — like every OTLP send command — needs a static `dash0_sk_*` or `auth_*` token; the Dash0 OTLP ingress does not accept OAuth access tokens, and it drops data sent with a public `dash0_pk_*` token unless the data comes from the Dash0 Web SDK.
 > If you logged in with `dash0 login`, get an [auth token](https://app.dash0.com/goto/settings/auth-tokens) and either pass `--auth-token auth_<...>` for this call or set `DASH0_AUTH_TOKEN=auth_<...>` in your environment.
 > See [Send commands](commands.md#send-commands) for the full story.
 

@@ -24,8 +24,8 @@ Each category has distinct patterns for flags, output, and behavior.
 
 **Authentication commands** populate or revoke the OAuth tokens of a profile.
 A profile can be in one of three auth states: **static** (holds a long-lived `dash0_sk_*` or `auth_*` token), **OAuth-active** (holds a `dash0_at_*` access token and a refresh token; auto-refreshes), or **OAuth-empty** (marked as OAuth but not yet logged in).
-A public `dash0_pk_*` token only sends Web SDK data and the Dash0 API rejects it, so commands that call the API fail on it before sending a request; OTLP send commands do not check it, because ingestion accepts it for Web SDK data.
-Beyond that, the CLI does not check a token's prefix, so a new Dash0 token type works without a CLI upgrade; when the API answers 401 for a token that does not start with `auth_`, `dash0_sk_`, or `dash0_at_`, the error adds a hint saying so.
+A public `dash0_pk_*` token only sends Web SDK data and the Dash0 API rejects it, so every command that calls the API or sends data, including `logs send`, `spans send`, `otlp proxy`, and `debuginfo upload`, fails on it before sending a request.
+Beyond that, the CLI does not check a token's prefix, so a new Dash0 token type works without a CLI upgrade; when the API answers 401 to an asset, query, or other typed command for a token that does not start with `auth_`, `dash0_sk_`, or `dash0_at_`, the error adds a hint saying so. Raw requests, such as `dash0 api`, `metrics instant`, and `k8s pods watch`, report the 401 without the hint.
 `dash0 login` completes in the browser, so it also runs when an AI coding agent hands it to the user, and it never silently mutates a static profile.
 `dash0 logout` clears the OAuth tokens from a profile but keeps the profile shell for re-login.
 
@@ -3630,7 +3630,8 @@ They all require `otlp-url` and `auth-token` (not `api-url`).
 `debuginfo upload` uploads to the Dash0 debuginfo gRPC service, on the host of the OTLP URL, and has none of these flags.
 
 > [!IMPORTANT]
-> The Dash0 OTLP ingress does not accept OAuth access tokens — it only honors static tokens: secret `dash0_sk_*` and `auth_*` tokens, and public `dash0_pk_*` tokens for Web SDK data only.
+> The Dash0 OTLP ingress does not accept OAuth access tokens — it only honors static `dash0_sk_*` and `auth_*` tokens.
+> It keeps data sent with a public `dash0_pk_*` token only when the data comes from the Dash0 Web SDK, and the debuginfo service rejects public tokens, so send commands fail upfront on a public token.
 > Send commands running against an OAuth-typed profile, logged in or not, fail upfront with a clear error instead of producing a generic 401 from the server.
 > Workarounds, in order of least-invasive:
 > 1. Pass `--auth-token auth_<...>` for the single invocation.
