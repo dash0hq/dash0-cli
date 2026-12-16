@@ -1,0 +1,12 @@
+change_type: enhancement
+
+component: auth
+
+note: "A malformed auth token now fails with `dash0: invalid auth token: <reason>`"
+
+issues: [494]
+
+subtext: |
+  An auth token that is empty, has leading or trailing whitespace or a newline, or starts with `Bearer ` is reported as an invalid auth token, with the reason.
+
+change_logs: [user]
