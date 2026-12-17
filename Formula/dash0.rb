@@ -5,12 +5,12 @@
 class Dash0 < Formula
   desc "CLI to interact with Dash0"
   homepage "https://github.com/dash0hq/dash0-cli"
-  version "1.29.0"
+  version "1.30.0"
 
   on_macos do
     if Hardware::CPU.intel?
-      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.29.0/dash0_1.29.0_macos_amd64.tar.gz"
-      sha256 "ec645255b59a42b201dd990ce7f67421f68ec1a0e9d36bc8b23b67b0ba1d9c77"
+      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.30.0/dash0_1.30.0_macos_amd64.tar.gz"
+      sha256 "ebc8e55f3bde1dddbe309070b1a31541ace1d74c2ca7d2ab169ca9efc4b6161a"
 
       define_method(:install) do
         bin.install "dash0"
@@ -20,8 +20,8 @@ class Dash0 < Formula
       end
     end
     if Hardware::CPU.arm?
-      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.29.0/dash0_1.29.0_macos_arm64.tar.gz"
-      sha256 "8770992b3f67cdfb113e97606b1f459a6e0e09547434dfa4a104e18ff6f13569"
+      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.30.0/dash0_1.30.0_macos_arm64.tar.gz"
+      sha256 "07a2293ff1b30b90df919cc5f13129745b9911e9b28e6b91ded6b6975d307c3a"
 
       define_method(:install) do
         bin.install "dash0"
@@ -34,8 +34,8 @@ class Dash0 < Formula
 
   on_linux do
     if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
-      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.29.0/dash0_1.29.0_linux_amd64.tar.gz"
-      sha256 "55944254658e745de34beb24c9b8fd403648f5b63fb49eddab7247cadcd57454"
+      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.30.0/dash0_1.30.0_linux_amd64.tar.gz"
+      sha256 "62f645356ae1153a98a2e91a13ff37e6b51c1852146155e363f1984b168146f1"
       define_method(:install) do
         bin.install "dash0"
         bash_completion.install "completions/dash0.bash" => "dash0"
@@ -44,8 +44,8 @@ class Dash0 < Formula
       end
     end
     if Hardware::CPU.arm? && !Hardware::CPU.is_64_bit?
-      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.29.0/dash0_1.29.0_linux_arm.tar.gz"
-      sha256 "00a39a296495494b4a205aff066dde09832bb61dc05df893c0a78e3fc77831cb"
+      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.30.0/dash0_1.30.0_linux_arm.tar.gz"
+      sha256 "2a691276e5efe727638353b17ddf0bc1e6881b14756a80276a7ec687dcb8740a"
       define_method(:install) do
         bin.install "dash0"
         bash_completion.install "completions/dash0.bash" => "dash0"
@@ -54,8 +54,8 @@ class Dash0 < Formula
       end
     end
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.29.0/dash0_1.29.0_linux_arm64.tar.gz"
-      sha256 "6a1eab608cb6b050329b3464d0bd13297a467fbc194941604af130f26755ad44"
+      url "https://github.com/dash0hq/dash0-cli/releases/download/v1.30.0/dash0_1.30.0_linux_arm64.tar.gz"
+      sha256 "b8679f47a6d9551d43841f4f94a3e5aeb47c7fb6e9dca9cc95b225d32f508b15"
       define_method(:install) do
         bin.install "dash0"
         bash_completion.install "completions/dash0.bash" => "dash0"
