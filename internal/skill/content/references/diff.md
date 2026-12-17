@@ -30,6 +30,7 @@ For check rules, `dash0-enabled: "true"` is treated as absent, because the Prome
 A threshold of `0` is a value, not a default, because the expression reads it through `$__threshold`, so a stored `0` that the local document leaves out, or sets on the other tier, is a change.
 For datasets, a `spec` field left out of the file keeps its stored value, so it does not show as removed.
 For teams, stored member ids are compared as email addresses, so a file that lists emails matches.
+For SLOs, the read-only annotations `dash0.com/built-in-alert-enabled` and `dash0.com/window-start` never count as a change.
 Fields the API adds on write, such as the `dash0.com/source` label, the `dash0.com/enabled: "true"` annotation, and a check rule's default `enabled` and `interval`, do not count as a change when the local document leaves them out.
 A real change next to an ignored reorder may still show that reorder in the printed diff, but the comparison never reports a false "no differences".
 

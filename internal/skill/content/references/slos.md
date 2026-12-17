@@ -92,8 +92,31 @@ If a service name itself contains a `/`, prefix the value with a leading `/` to 
 A value matching no service is not an error — the SLO is simply not linked to a service.
 
 **Dash0 extensions live in `metadata`.**
-`metadata.labels` and `metadata.annotations` carry Dash0-specific keys under the `dash0.com/` prefix that upstream OpenSLO does not define, including `dash0.com/origin`, `dash0.com/id`, `dash0.com/dataset`, `dash0.com/display-name`, `dash0.com/enabled`, and `dash0.com/folder-path`.
+`metadata.labels` and `metadata.annotations` carry Dash0-specific keys under the `dash0.com/` prefix that upstream OpenSLO does not define, including `dash0.com/origin`, `dash0.com/id`, `dash0.com/dataset`, `dash0.com/display-name`, `dash0.com/enabled`, `dash0.com/folder-path`, and `dash0.com/enable-default-check-rules`.
 SLO evaluation also applies a fixed 5-minute settling delay: at any moment the SLI reflects telemetry that arrived at least 5 minutes ago, so late-arriving signals are counted, at the cost of a small, fixed lag between live behavior and SLO state.
+
+**The `dash0.com/enable-default-check-rules` annotation turns the built-in check rule of an SLO on or off.**
+Dash0 gives a new SLO a built-in burn-rate check rule, which reports the SLO as degraded on a slow burn and as critical on a fast burn.
+Set the annotation to `"false"` to turn the check rule off, or to `"true"` to turn it on.
+The value is a string, so quote it in YAML; an empty value counts as absent, and any other value is rejected with a 400.
+Without the annotation, a new SLO gets the check rule, and an update keeps the current state.
+
+```yaml
+apiVersion: openslo.com/v1
+kind: SLO
+metadata:
+  name: checkout-api-availability
+  labels:
+    dash0.com/origin: dash0-cli_checkout-api-availability
+  annotations:
+    dash0.com/display-name: Checkout API availability
+    dash0.com/enable-default-check-rules: "false"
+```
+
+An SLO that existed before built-in check rules were available in the organization keeps the check rule off until the annotation is set to `"true"`.
+On read, the read-only annotation `dash0.com/built-in-alert-enabled` holds the current state, and `dash0.com/window-start` can hold the start of the current error budget window.
+`apply` does not send these two annotations, and `diff` does not count them as a change, so a `slos get -o yaml` export applies as is.
+Where built-in check rules are not available in the organization yet, Dash0 ignores `dash0.com/enable-default-check-rules`.
 
 **The same document body is what the Dash0 operator's SLO custom resource accepts.**
 The [Dash0 operator](https://github.com/dash0hq/dash0-operator) defines an `openslo.com/v1` `SLO` CRD (group `openslo.com`, kind `SLO`, version `v1`) whose spec is the supported subset described above.
