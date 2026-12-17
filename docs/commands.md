@@ -2652,12 +2652,13 @@ On read, the read-only annotation `dash0.com/built-in-alert-enabled` holds the c
 `apply` does not send these two annotations, and `diff` does not count them as a change, so a `slos get -o yaml` export applies as is.
 Where built-in check rules are not available in the organization yet, Dash0 ignores `dash0.com/enable-default-check-rules`.
 
-**For a `ratioMetric` SLO, the same document body is what the Dash0 operator's SLO custom resource accepts.**
-The operator defines an `openslo.com/v1` `SLO` CRD (group `openslo.com`, kind `SLO`, version `v1`) whose spec is the `ratioMetric` part of the supported subset.
-Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inline `indicator` with a `ratioMetric` over `good`/`total` Prometheus sources, and `objectives`, and it deliberately omits `alertPolicies` and `indicatorRef`.
+**The same document body is what the Dash0 operator's SLO custom resource accepts.**
+The [Dash0 operator](https://github.com/dash0hq/dash0-operator) defines an `openslo.com/v1` `SLO` CRD (group `openslo.com`, kind `SLO`, version `v1`) whose spec is the supported subset described above.
+Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inline `indicator` with a `ratioMetric` or a `thresholdMetric`, and `objectives`, and it deliberately omits `alertPolicies` and `indicatorRef`.
 So one document body can be applied through the CLI, the Terraform provider, or `kubectl apply`.
-The CRD accepts only `Occurrences` budgeting, so a `thresholdMetric` SLO cannot be applied with `kubectl apply`.
-That CRD is not released yet ([dash0hq/dash0-operator#1247](https://github.com/dash0hq/dash0-operator/pull/1247)), so treat the `kubectl apply` path as forthcoming rather than available today.
+
+Operator [0.156.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.156.0) added the CRD, which accepts only a `ratioMetric` SLO with `Occurrences` budgeting.
+From operator [0.166.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.166.0), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting, so `kubectl apply` works for both kinds of SLO.
 
 ### Eval documents (experimental)
 

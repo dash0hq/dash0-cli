@@ -1,0 +1,8 @@
+change_type: enhancement
+component: slos
+note: "The SLO reference and the `slos` topic of `dash0 skill show` now say that you can apply the same SLO document with `kubectl apply` through the Dash0 operator, for ratio and threshold SLOs"
+issues: [489]
+subtext: |
+  Before, the reference said that the operator's SLO custom resource was not released yet and accepted only ratio SLOs.
+  The custom resource is available from operator 0.156.0, and threshold SLOs with `budgetingMethod: Timeslices` need operator 0.166.0 or later.
+change_logs: []
