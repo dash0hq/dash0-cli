@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.30.0
+
+
+### Enhancements
+
+
+- `slos`: The SLO reference and the `slos` topic of `dash0 skill show` now say that you can apply the same SLO document with `kubectl apply` through the Dash0 operator, for ratio and threshold SLOs (#489)
+  Before, the reference said that the operator's SLO custom resource was not released yet and accepted only ratio SLOs.
+  The custom resource is available from operator 0.156.0, and threshold SLOs with `budgetingMethod: Timeslices` need operator 0.166.0 or later.
+  
+
+
+### Bug Fixes
+
+
+- `slos`: `dash0 diff` no longer reports an unchanged SLO as changed because of the read-only annotations `dash0.com/built-in-alert-enabled` and `dash0.com/window-start` (#495)
+  `dash0 apply` does not send these two annotations, so an SLO exported with `dash0 slos get -o yaml` applies as is.
+  To turn off the built-in check rule of an SLO, set the annotation `dash0.com/enable-default-check-rules: "false"` in the SLO file; `apply` sends it unchanged.
+  
+
 ## 1.29.0
 
 
