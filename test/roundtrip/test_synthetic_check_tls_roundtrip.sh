@@ -56,10 +56,22 @@ if echo "$APPLY4" | grep -q "created"; then
   exit 1
 fi
 
-echo "--- Step 5: Delete ---"
-DELETE5=$("$DASH0" synthetic-checks delete "$ORIGIN" --force)
-echo "$DELETE5"
-if ! echo "$DELETE5" | grep -q "deleted"; then
+echo "--- Step 5: Compare the assertions again after the re-apply ---"
+if ! "$DASH0" synthetic-checks get "$ORIGIN" -o yaml > "${TMPDIR}/reapplied.yaml"; then
+  echo "FAIL: synthetic-checks get -o yaml failed after re-apply"
+  exit 1
+fi
+REAPPLIED=$(yq -o=json "$ASSERTIONS" "${TMPDIR}/reapplied.yaml" | jq -S .)
+if [ "$EXPECTED" != "$REAPPLIED" ]; then
+  echo "FAIL: assertions differ from the fixture after re-apply"
+  diff <(echo "$EXPECTED") <(echo "$REAPPLIED") || true
+  exit 1
+fi
+
+echo "--- Step 6: Delete ---"
+DELETE6=$("$DASH0" synthetic-checks delete "$ORIGIN" --force)
+echo "$DELETE6"
+if ! echo "$DELETE6" | grep -q "deleted"; then
   echo "FAIL: expected 'deleted' in delete output"
   exit 1
 fi
