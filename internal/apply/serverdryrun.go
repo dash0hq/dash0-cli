@@ -28,18 +28,18 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 			switch {
 			case createsRunDataset:
 				localOnly++
-				addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 can check it once dataset %q exists", *dataset))
+				addLocalOnly(plan, doc, dataset, fmt.Sprintf("validated locally only; Dash0 can check it once dataset %q exists", *dataset))
 				continue
 			case rejectsRunDataset:
 				localOnly++
-				addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 rejected dataset %q", *dataset))
+				addLocalOnly(plan, doc, dataset, fmt.Sprintf("validated locally only; Dash0 rejected dataset %q", *dataset))
 				continue
 			}
 		}
 		results, err := asset.ApplyDocument(asset.WithInferredOriginWrites(ctx, writes, doc.Location()), apiClient, doc, dataset)
 		for _, r := range results {
 			if r.ID == "" && len(results) == 1 {
-				r.ID = documentIdentifier(doc)
+				r.ID = serverDryRunIdentifier(doc, dataset)
 			}
 			if asset.NormalizeKind(r.Kind) == "dataset" && r.Action == asset.ActionCreated && dataset != nil && (r.ID == *dataset || documentIdentifier(doc) == *dataset) {
 				createsRunDataset = true
@@ -48,7 +48,7 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 			}
 			change := preview.Change{Op: planOp(r.Action), Kind: r.Kind, Name: r.Name, OriginOrID: r.ID}
-			if r.Action == asset.ActionUpdated && r.Before != nil {
+			if (r.Action == asset.ActionUpdated || r.Action == asset.ActionRestored) && r.Before != nil {
 				diff, err := asset.UnifiedDiff(asset.KindDisplayName(r.Kind), r.Before, r.After)
 				if err != nil {
 					return err
@@ -67,7 +67,7 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 			checked++
 		case errors.Is(err, dash0api.ErrDryRunNotSupported):
 			localOnly++
-			addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 has no dry run for %s yet", asset.KindDisplayName(doc.Kind)))
+			addLocalOnly(plan, doc, dataset, fmt.Sprintf("validated locally only; Dash0 has no dry run for %s yet", asset.KindDisplayName(doc.Kind)))
 		case stopsDryRun(ctx, err):
 			stopped := fmt.Errorf("dry run stopped at %s (%s): %w", doc.Location(), doc.Kind, err)
 			if len(rejected) > 0 {
@@ -79,7 +79,7 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 				rejectsRunDataset = true
 			}
 			rejected = append(rejected, fmt.Errorf("%s (%s): %w", doc.Location(), doc.Kind, err))
-			plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: documentIdentifier(doc), Error: err.Error()})
+			plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: serverDryRunIdentifier(doc, dataset), Error: err.Error()})
 		}
 	}
 
@@ -102,9 +102,18 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 	return nil
 }
 
-func addLocalOnly(plan *preview.Plan, doc asset.Document, warning string) {
+func addLocalOnly(plan *preview.Plan, doc asset.Document, dataset *string, warning string) {
 	fmt.Fprintf(os.Stderr, "warning: %s (%s): %s\n", doc.Location(), doc.Kind, warning)
-	plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: documentIdentifier(doc), Warning: warning})
+	plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: serverDryRunIdentifier(doc, dataset), Warning: warning})
+}
+
+// serverDryRunIdentifier returns the origin or ID the document names, else the origin apply
+// creates it by.
+func serverDryRunIdentifier(doc asset.Document, dataset *string) string {
+	if identifier := documentIdentifier(doc); identifier != "" {
+		return identifier
+	}
+	return asset.DocumentCreateOrigin(doc, dataset)
 }
 
 func rejectedError(rejected []error) error {
@@ -141,5 +150,8 @@ func printServerDryRunResult(doc asset.Document, r asset.AppliedAsset, fromDirec
 		line = doc.FilePath + ": " + line
 	}
 	fmt.Println(line)
+	if r.Action == asset.ActionRestored {
+		return asset.PrintChanges(os.Stdout, displayKind, r.Before, r.After)
+	}
 	return nil
 }

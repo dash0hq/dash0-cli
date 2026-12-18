@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dash0hq/dash0-cli/internal/agentmode"
+	"github.com/dash0hq/dash0-cli/internal/asset"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 )
 
@@ -333,6 +334,72 @@ func TestApply_ServerDryRun_AgentModeWritesThePlanWithRejections(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(output), &plan), output)
 	require.Len(t, plan, 1)
 	require.Len(t, plan[0].Changes, 2)
-	assert.Contains(t, plan[0].Changes[0].Error, "the expression is invalid")
-	assert.Contains(t, plan[0].Changes[1].Warning, "Dash0 has no dry run for AutoMerge settings yet")
+	byKind := map[string]struct{ err, warning string }{}
+	for _, c := range plan[0].Changes {
+		byKind[c.Kind] = struct{ err, warning string }{c.Error, c.Warning}
+	}
+	assert.Contains(t, byKind["Check rule"].err, "the expression is invalid")
+	assert.Contains(t, byKind["AutoMerge settings"].warning, "Dash0 has no dry run for AutoMerge settings yet")
+}
+
+func TestApply_ServerDryRun_ShowsTheChangesOfARestore(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	file := writeServerDryRunFile(t, `kind: CheckRule
+id: 47b6ccbe-82ab-47c6-a613-ce0d7f34353e
+name: test-check-rule
+expression: up == 1
+`)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, "/api/alerting/check-rules/47b6ccbe-82ab-47c6-a613-ce0d7f34353e", testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: testutil.FixtureCheckRulesGetDeleted})
+	server.WithCheckRulesUpdate(testutil.FixtureCheckRulesRestoreChanged)
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	output := testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+
+	require.NoError(t, cmdErr)
+	assert.Contains(t, output, "would be restored")
+	assert.Contains(t, output, "-expression: up == 0")
+	assert.Contains(t, output, "+expression: up == 1")
+}
+
+func TestApply_ServerDryRun_ShowsTheInferredOriginOfACreate(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	doc := `kind: Dash0TimeSeriesAggregation
+metadata:
+  name: request-duration
+spec:
+  enabled: true
+  display:
+    name: Request duration
+  match:
+    metricNameMatcher:
+      operator: is
+      value: http.server.request.duration
+  sample:
+    interval: 5m
+`
+	file := writeServerDryRunFile(t, doc)
+	documents, err := asset.ParseMultiDocumentYAML([]byte(doc))
+	require.NoError(t, err)
+	inferredOrigin := asset.DocumentCreateOrigin(documents[0], nil)
+	require.NotEmpty(t, inferredOrigin)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, timeSeriesAggOriginPattern, testutil.MockResponse{StatusCode: http.StatusNotFound, Body: map[string]any{"error": map[string]any{"code": 404, "message": "not found"}}})
+	server.OnPattern(http.MethodPut, timeSeriesAggOriginPattern, testutil.MockResponse{StatusCode: http.StatusOK, Body: map[string]any{
+		"kind":     "Dash0TimeSeriesAggregation",
+		"metadata": map[string]any{"name": "request-duration"},
+		"spec":     map[string]any{"enabled": true, "display": map[string]any{"name": "Request duration"}},
+	}})
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	output := testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+
+	require.NoError(t, cmdErr)
+	assert.Contains(t, output, "("+inferredOrigin+") would be created")
 }
