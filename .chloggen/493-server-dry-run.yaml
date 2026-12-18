@@ -14,7 +14,7 @@ issues: [493]
 subtext: |
   Unlike the local `--dry-run`, which is now also spelled `--dry-run=client`, it catches errors only Dash0 checks, such as an undefined variable in an annotation template, missing permissions, or a limit.
   It reports every rejected document and fails.
-  Darkplane repository settings have no server dry run yet; they are validated locally, with a warning.
+  AutoMerge settings have no server dry run yet; they are validated locally, with a warning.
 
 # If your change doesn't affect end users, set to [] or remove the line.
 change_logs: []

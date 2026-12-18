@@ -688,6 +688,13 @@ type AppliedAsset struct {
 	ImportResult
 }
 
+// IsDatasetScoped reports whether apply writes a document of kind into the
+// dataset of the run.
+func IsDatasetScoped(kind string) bool {
+	kind = NormalizeKind(kind)
+	return !kinds[kind].orgLevel && kind != "darkplanerepositorysettings"
+}
+
 // ApplyDocument writes every asset of doc. A PrometheusRule writes one check
 // rule per alert and one recording rule, so it can return several.
 func ApplyDocument(ctx context.Context, apiClient dash0api.Client, doc Document, dataset *string) ([]AppliedAsset, error) {

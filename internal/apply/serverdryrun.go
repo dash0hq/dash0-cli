@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 
 	dash0api "github.com/dash0hq/dash0-api-client-go"
@@ -13,18 +14,28 @@ import (
 )
 
 // runServerDryRun sends every write of documents to Dash0 as a dry run, so Dash0 runs the checks
-// the real apply would hit. It reports every rejected document, not only the first.
+// the real apply would hit. It reports every rejected document, not only the first, and stops at
+// an error that would fail every other document too.
 func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents []asset.Document, dataset *string, fromDirectory bool, fileArg string) error {
 	ctx = dash0api.WithDryRun(ctx)
 	plan := &preview.Plan{}
 	writes := asset.InferredOriginWrites{}
 	var rejected []error
 	checked, localOnly := 0, 0
+	createsRunDataset := false
 	for _, doc := range datasetsFirst(documents) {
+		if createsRunDataset && asset.IsDatasetScoped(doc.Kind) {
+			localOnly++
+			addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 can check it once dataset %q exists", *dataset))
+			continue
+		}
 		results, err := asset.ApplyDocument(asset.WithInferredOriginWrites(ctx, writes, doc.Location()), apiClient, doc, dataset)
 		for _, r := range results {
 			if r.ID == "" && len(results) == 1 {
 				r.ID = documentIdentifier(doc)
+			}
+			if asset.NormalizeKind(r.Kind) == "dataset" && r.Action == asset.ActionCreated && dataset != nil && (r.ID == *dataset || documentIdentifier(doc) == *dataset) {
+				createsRunDataset = true
 			}
 			for _, warning := range r.Warnings {
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
@@ -49,17 +60,29 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 			checked++
 		case errors.Is(err, dash0api.ErrDryRunNotSupported):
 			localOnly++
-			fmt.Fprintf(os.Stderr, "warning: %s (%s): validated locally only; Dash0 has no dry run for %s yet\n", doc.Location(), doc.Kind, asset.KindDisplayName(doc.Kind))
+			addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 has no dry run for %s yet", asset.KindDisplayName(doc.Kind)))
+		case stopsDryRun(ctx, err):
+			stopped := fmt.Errorf("dry run stopped at %s (%s): %w", doc.Location(), doc.Kind, err)
+			if len(rejected) > 0 {
+				return errors.Join(rejectedError(rejected), stopped)
+			}
+			return stopped
 		default:
 			rejected = append(rejected, fmt.Errorf("%s (%s): %w", doc.Location(), doc.Kind, err))
+			plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: documentIdentifier(doc), Error: err.Error()})
 		}
 	}
 
+	if agentmode.Enabled {
+		if err := plan.WriteJSON(os.Stdout, fromDirectory, fileArg, ""); err != nil {
+			return err
+		}
+	}
 	if len(rejected) > 0 {
-		return fmt.Errorf("dry run: Dash0 rejected %s:\n%w", asset.Pluralize(len(rejected), "document"), errors.Join(rejected...))
+		return rejectedError(rejected)
 	}
 	if agentmode.Enabled {
-		return plan.WriteJSON(os.Stdout, fromDirectory, fileArg, "")
+		return nil
 	}
 	summary := fmt.Sprintf("Dry run: %s checked by Dash0", asset.Pluralize(checked, "document"))
 	if localOnly > 0 {
@@ -67,6 +90,24 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 	}
 	fmt.Println(summary)
 	return nil
+}
+
+func addLocalOnly(plan *preview.Plan, doc asset.Document, warning string) {
+	fmt.Fprintf(os.Stderr, "warning: %s (%s): %s\n", doc.Location(), doc.Kind, warning)
+	plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: documentIdentifier(doc), Warning: warning})
+}
+
+func rejectedError(rejected []error) error {
+	return fmt.Errorf("dry run: Dash0 rejected %s:\n%w", asset.Pluralize(len(rejected), "document"), errors.Join(rejected...))
+}
+
+// stopsDryRun reports whether err comes from the run rather than the document, such as an expired
+// token, a rate limit, a server or network error, or a cancelled command: every other document
+// would fail the same way.
+func stopsDryRun(ctx context.Context, err error) bool {
+	var urlErr *url.Error
+	return ctx.Err() != nil || dash0api.IsUnauthorized(err) || dash0api.IsOAuthTokenError(err) ||
+		dash0api.IsRateLimited(err) || dash0api.IsServerError(err) || errors.As(err, &urlErr)
 }
 
 func planOp(action asset.ImportAction) string {

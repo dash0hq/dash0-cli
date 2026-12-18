@@ -3,14 +3,17 @@
 package apply
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dash0hq/dash0-cli/internal/agentmode"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 )
 
@@ -172,4 +175,138 @@ spec:
 	require.NoError(t, cmdErr)
 	assert.Contains(t, output, "would be created")
 	assert.Contains(t, output, "tf-dry-aggregation")
+}
+
+const serverDryRunSecondCheckRule = `kind: CheckRule
+name: second-check-rule
+expression: up == 1
+`
+
+func countRequests(requests []testutil.RecordedRequest, method, path string) int {
+	count := 0
+	for _, r := range requests {
+		if r.Method == method && strings.HasPrefix(r.Path, path) {
+			count++
+		}
+	}
+	return count
+}
+
+func TestApply_ServerDryRun_ReportsEveryRejectedDocument(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	file := writeServerDryRunFile(t, serverDryRunCheckRule+"---\n"+serverDryRunSecondCheckRule)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, checkRuleIDPattern, testutil.MockResponse{StatusCode: http.StatusNotFound, BodyFile: testutil.FixtureCheckRulesNotFound})
+	server.OnPattern(http.MethodPut, checkRuleIDPattern, testutil.MockResponse{
+		StatusCode: http.StatusBadRequest,
+		Body:       map[string]any{"error": map[string]any{"code": 400, "message": "the expression is invalid"}},
+	})
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+
+	require.Error(t, cmdErr)
+	assert.Contains(t, cmdErr.Error(), "Dash0 rejected 2 documents")
+	assert.Equal(t, 2, countRequests(server.Requests(), http.MethodPut, apiPathCheckRules))
+}
+
+func TestApply_ServerDryRun_StopsAtAnErrorThatIsNotAboutTheDocument(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	file := writeServerDryRunFile(t, serverDryRunCheckRule+"---\n"+serverDryRunSecondCheckRule)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	unauthorized := testutil.MockResponse{
+		StatusCode: http.StatusUnauthorized,
+		Body:       map[string]any{"error": map[string]any{"code": 401, "message": "The provided auth token is not known."}},
+	}
+	server.OnPattern(http.MethodGet, checkRuleIDPattern, unauthorized)
+	server.OnPattern(http.MethodPut, checkRuleIDPattern, unauthorized)
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+
+	require.Error(t, cmdErr)
+	assert.Contains(t, cmdErr.Error(), "dry run stopped at")
+	assert.NotContains(t, cmdErr.Error(), "rejected")
+	assert.NotContains(t, cmdErr.Error(), "second-check-rule", "the second document must not be sent")
+	assert.Equal(t, 1, countRequests(server.Requests(), http.MethodPut, apiPathCheckRules), "the second document must not be sent")
+}
+
+func TestApply_ServerDryRunCannotBeUsedWithSince(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	file := writeServerDryRunFile(t, serverDryRunCheckRule)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+
+	cmd := newSinceTestCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--since", "HEAD", "--experimental", "--api-url", server.URL, "--auth-token", testAuthToken})
+	err := cmd.Execute()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--dry-run=server cannot be used with --since")
+	assert.Empty(t, server.Requests())
+}
+
+func TestApply_ServerDryRun_ValidatesAssetsOfADatasetItCreatesLocally(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	file := writeServerDryRunFile(t, serverDryRunDashboard+"---\n"+serverDryRunDataset)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusNotFound, BodyFile: testutil.FixtureDatasetsNotFound})
+	server.OnPattern(http.MethodPut, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: testutil.FixtureDatasetsUpdateSuccess})
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--dataset", "test-dataset", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	var output string
+	stderr := testutil.CaptureStderr(t, func() {
+		output = testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+	})
+
+	require.NoError(t, cmdErr)
+	assert.Contains(t, output, "Dry run: 1 document checked by Dash0, 1 document validated locally only")
+	assert.Contains(t, stderr, `Dash0 can check it once dataset "test-dataset" exists`)
+	assert.Zero(t, countRequests(server.Requests(), http.MethodGet, apiPathDashboards))
+	assert.Zero(t, countRequests(server.Requests(), http.MethodPut, apiPathDashboards))
+}
+
+func TestApply_ServerDryRun_AgentModeWritesThePlanWithRejections(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	prev := agentmode.Enabled
+	agentmode.Enabled = true
+	t.Cleanup(func() { agentmode.Enabled = prev })
+	file := writeServerDryRunFile(t, serverDryRunCheckRule+"---\n"+automergeSettingsDoc("  name: acme/api\n", automergePathRules))
+
+	server := newAutomergeServer(t)
+	server.OnPattern(http.MethodGet, checkRuleIDPattern, testutil.MockResponse{StatusCode: http.StatusNotFound, BodyFile: testutil.FixtureCheckRulesNotFound})
+	server.OnPattern(http.MethodPut, checkRuleIDPattern, testutil.MockResponse{
+		StatusCode: http.StatusBadRequest,
+		Body:       map[string]any{"error": map[string]any{"code": 400, "message": "the expression is invalid"}},
+	})
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	var output string
+	testutil.CaptureStderr(t, func() {
+		output = testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+	})
+
+	require.Error(t, cmdErr)
+	var plan []struct {
+		Changes []struct {
+			Kind    string `json:"kind"`
+			Error   string `json:"error"`
+			Warning string `json:"warning"`
+		} `json:"changes"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output), &plan), output)
+	require.Len(t, plan, 1)
+	require.Len(t, plan[0].Changes, 2)
+	assert.Contains(t, plan[0].Changes[0].Error, "the expression is invalid")
+	assert.Contains(t, plan[0].Changes[1].Warning, "Dash0 has no dry run for AutoMerge settings yet")
 }
