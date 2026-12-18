@@ -22,12 +22,19 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 	writes := asset.InferredOriginWrites{}
 	var rejected []error
 	checked, localOnly := 0, 0
-	createsRunDataset := false
+	createsRunDataset, rejectsRunDataset := false, false
 	for _, doc := range datasetsFirst(documents) {
-		if createsRunDataset && asset.IsDatasetScoped(doc.Kind) {
-			localOnly++
-			addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 can check it once dataset %q exists", *dataset))
-			continue
+		if asset.IsDatasetScoped(doc.Kind) {
+			switch {
+			case createsRunDataset:
+				localOnly++
+				addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 can check it once dataset %q exists", *dataset))
+				continue
+			case rejectsRunDataset:
+				localOnly++
+				addLocalOnly(plan, doc, fmt.Sprintf("validated locally only; Dash0 rejected dataset %q", *dataset))
+				continue
+			}
 		}
 		results, err := asset.ApplyDocument(asset.WithInferredOriginWrites(ctx, writes, doc.Location()), apiClient, doc, dataset)
 		for _, r := range results {
@@ -68,6 +75,9 @@ func runServerDryRun(ctx context.Context, apiClient dash0api.Client, documents [
 			}
 			return stopped
 		default:
+			if asset.NormalizeKind(doc.Kind) == "dataset" && dataset != nil && documentIdentifier(doc) == *dataset {
+				rejectsRunDataset = true
+			}
 			rejected = append(rejected, fmt.Errorf("%s (%s): %w", doc.Location(), doc.Kind, err))
 			plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: documentIdentifier(doc), Error: err.Error()})
 		}

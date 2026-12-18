@@ -274,6 +274,32 @@ func TestApply_ServerDryRun_ValidatesAssetsOfADatasetItCreatesLocally(t *testing
 	assert.Zero(t, countRequests(server.Requests(), http.MethodPut, apiPathDashboards))
 }
 
+func TestApply_ServerDryRun_ValidatesAssetsOfADatasetItRejectsLocally(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	file := writeServerDryRunFile(t, serverDryRunDashboard+"---\n"+serverDryRunDataset)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnPattern(http.MethodGet, datasetIDPattern, testutil.MockResponse{StatusCode: http.StatusNotFound, BodyFile: testutil.FixtureDatasetsNotFound})
+	server.OnPattern(http.MethodPut, datasetIDPattern, testutil.MockResponse{
+		StatusCode: http.StatusBadRequest,
+		Body:       map[string]any{"error": map[string]any{"code": 400, "message": "dataset limit reached"}},
+	})
+
+	cmd := NewApplyCmd()
+	cmd.SetArgs([]string{"-f", file, "--dry-run=server", "--dataset", "test-dataset", "--api-url", server.URL, "--auth-token", testAuthToken})
+	var cmdErr error
+	stderr := testutil.CaptureStderr(t, func() {
+		testutil.CaptureStdout(t, func() { cmdErr = cmd.Execute() })
+	})
+
+	require.Error(t, cmdErr)
+	assert.Contains(t, cmdErr.Error(), "Dash0 rejected 1 document")
+	assert.Contains(t, cmdErr.Error(), "dataset limit reached")
+	assert.Contains(t, stderr, `Dash0 rejected dataset "test-dataset"`)
+	assert.Zero(t, countRequests(server.Requests(), http.MethodGet, apiPathDashboards))
+	assert.Zero(t, countRequests(server.Requests(), http.MethodPut, apiPathDashboards))
+}
+
 func TestApply_ServerDryRun_AgentModeWritesThePlanWithRejections(t *testing.T) {
 	testutil.SetupTestEnv(t)
 	prev := agentmode.Enabled
