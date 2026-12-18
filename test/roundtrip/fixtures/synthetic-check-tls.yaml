@@ -1,0 +1,49 @@
+apiVersion: dash0.com/v1alpha1
+kind: Dash0SyntheticCheck
+metadata:
+  name: new-synthetic-check-tls
+spec:
+  display:
+    name: New synthetic check with TLS assertions
+  enabled: false
+  labels: {}
+  notifications:
+    channels: []
+  plugin:
+    kind: http
+    spec:
+      assertions:
+        criticalAssertions:
+        - kind: status_code
+          spec:
+            operator: is
+            value: "200"
+        - kind: tls_version
+          spec:
+            operator: gte
+            value: "1.2"
+        - kind: tls_version_support
+          spec:
+            expect: rejected
+            versions:
+            - "1.0"
+            - "1.1"
+        degradedAssertions: []
+      request:
+        headers: []
+        method: get
+        queryParameters: []
+        redirects: follow
+        tls:
+          allowInsecure: false
+        tracing:
+          addTracingHeaders: true
+        url: https://www.dash0.com
+  retries:
+    kind: "off"
+    spec: {}
+  schedule:
+    interval: 1m
+    locations:
+    - de-frankfurt
+    strategy: all_locations
