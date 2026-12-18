@@ -17,17 +17,22 @@ func buildDryRunPlan(documents []asset.Document, dp *gitutil.SincePlan) (plan *p
 	plan = &preview.Plan{}
 	validatedFileSet = map[string]bool{}
 	for _, doc := range documents {
-		identifier, err := asset.ExtractIdentifier(doc.Raw)
-		if err != nil || identifier == "" {
-			identifier = doc.ID
-		}
 		validatedFileSet[doc.FilePath] = true
-		plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: identifier})
+		plan.Add(doc.FilePath, preview.Change{Op: "apply", Kind: doc.Kind, Name: doc.Name, OriginOrID: documentIdentifier(doc)})
 	}
 	if dp != nil {
 		deletionCount = plan.AddDeletions(dp, documents)
 	}
 	return plan, deletionCount, validatedFileSet
+}
+
+// documentIdentifier returns the origin or ID a document names, or the ID read when it was parsed.
+func documentIdentifier(doc asset.Document) string {
+	identifier, err := asset.ExtractIdentifier(doc.Raw)
+	if err != nil || identifier == "" {
+		return doc.ID
+	}
+	return identifier
 }
 
 // runDryRun renders --dry-run's output: validation results, merged with

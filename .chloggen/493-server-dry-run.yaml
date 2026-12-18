@@ -1,0 +1,20 @@
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: enhancement
+
+# The name of the component, or a single word describing the area of concern, (e.g. dashboards, config, apply)
+component: apply
+
+# A brief description of the change. Surround your text with quotes ("") if it needs to start with a backtick (`).
+note: "Catch what Dash0 would reject before you apply it: `apply --dry-run=server` has Dash0 run every check of each write and stores nothing"
+
+# Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
+issues: [493]
+
+# (Optional) One or more lines of additional information to render under the main note.
+subtext: |
+  Unlike the local `--dry-run`, which is now also spelled `--dry-run=client`, it catches errors only Dash0 checks, such as an undefined variable in an annotation template, missing permissions, or a limit.
+  It reports every rejected document and fails.
+  AutoMerge settings have no server dry run yet; they are validated locally, with a warning.
+
+# If your change doesn't affect end users, set to [] or remove the line.
+change_logs: []
