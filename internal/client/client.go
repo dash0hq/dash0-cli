@@ -401,6 +401,10 @@ func HandleAPIError(err error, ctx ...ErrorContext) error {
 	if err == nil {
 		return nil
 	}
+	var handled *handledAPIError
+	if errors.As(err, &handled) {
+		return err
+	}
 
 	// Helper to get the best identifier (prefer name over ID)
 	getIdentifier := func() string {
@@ -508,8 +512,19 @@ func formatAPIError(prefix string, err error) error {
 	if apiErr.Hint != "" {
 		message += "\nHint: " + apiErr.Hint
 	}
-	return errors.New(message)
+	return &handledAPIError{message: message, err: err}
 }
+
+// handledAPIError is an API error HandleAPIError has formatted. It keeps the
+// API error underneath, so dash0api.IsUnauthorized and the like still see it.
+type handledAPIError struct {
+	message string
+	err     error
+}
+
+func (e *handledAPIError) Error() string { return e.message }
+
+func (e *handledAPIError) Unwrap() error { return e.err }
 
 // IsAlreadyDeleted implements idempotent `delete --force` semantics: when the
 // delete API call returned 404 and force was set, the desired end-state

@@ -22,7 +22,7 @@ type applyFlags struct {
 	AuthToken string
 	Dataset   string
 	File      string
-	DryRun    bool
+	DryRun    asset.DryRunMode
 	Since     string
 	// SinceFlagSet records whether --since was actually passed on the
 	// command line, as opposed to left at its "" zero value. This is
@@ -80,6 +80,9 @@ If an asset exists, it will be updated. If it doesn't exist, it will be created.
   # Validate a directory without applying
   dash0 apply -f dashboards/ --dry-run
 
+  # Have Dash0 check every write without applying it
+  dash0 apply -f assets.yaml --dry-run=server
+
   # Sync a directory to match its state as of a git ref, deleting assets removed since then (experimental)
   dash0 --experimental apply -f dashboards/ --since HEAD~1
 
@@ -99,6 +102,9 @@ If an asset exists, it will be updated. If it doesn't exist, it will be created.
 				return err
 			}
 			flags.SinceFlagSet = cmd.Flags().Changed("since")
+			if flags.SinceFlagSet && flags.DryRun == asset.DryRunServer {
+				return fmt.Errorf("--dry-run=server cannot be used with --since yet\nHint: use --dry-run=client to list --since's deletions")
+			}
 			if flags.SinceFlagSet && flags.File == "-" {
 				return fmt.Errorf("--since '%s' cannot be used with -f - (stdin)\nHint: --since needs a file or directory path to compare against git history; pass -f <path> instead", flags.Since)
 			}
@@ -108,7 +114,7 @@ If an asset exists, it will be updated. If it doesn't exist, it will be created.
 	}
 
 	cmd.Flags().StringVarP(&flags.File, "file", "f", "", "Path to a file or directory containing asset definitions (use '-' for stdin)")
-	cmd.Flags().BoolVar(&flags.DryRun, "dry-run", false, "Validate the file without applying changes")
+	asset.RegisterDryRunModeFlag(cmd, &flags.DryRun, "Apply nothing: \"client\" (the default for a bare --dry-run) validates the files locally, \"server\" also has Dash0 run every check of each write")
 	cmd.Flags().StringVar(&flags.ApiUrl, "api-url", "", "API URL for the Dash0 API (overrides active profile)")
 	cmd.Flags().StringVar(&flags.AuthToken, "auth-token", "", "Auth token for the Dash0 API (overrides active profile)")
 	cmd.Flags().StringVar(&flags.Dataset, "dataset", "", "Dataset to operate on")
@@ -154,7 +160,7 @@ func runApply(ctx context.Context, flags *applyFlags) error {
 		}
 	}
 
-	if flags.DryRun {
+	if flags.DryRun == asset.DryRunClient {
 		return runDryRun(documents, fromDirectory, flags.File, flags.Since, deletionPlan)
 	}
 
@@ -182,6 +188,10 @@ func runApply(ctx context.Context, flags *applyFlags) error {
 	apiClient, err := client.NewClientFromContext(ctx, flags.ApiUrl, flags.AuthToken)
 	if err != nil {
 		return err
+	}
+
+	if flags.DryRun == asset.DryRunServer {
+		return runServerDryRun(ctx, apiClient, documents, dataset, fromDirectory, flags.File)
 	}
 
 	// Apply each document

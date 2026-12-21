@@ -13,7 +13,7 @@ dash0 --experimental diff -f <file|directory> [--since <ref>]
 
 _For the exact, always-current flag list, run `dash0 --agent-mode diff --help`._
 
-Unlike `apply --dry-run`, `diff` fetches each document's current state from Dash0 first, at the key `apply` writes it at, so it can tell a create from an update accurately — `--dry-run` is local-only and cannot make that distinction.
+Unlike `apply --dry-run`, `diff` fetches each document's current state from Dash0 first, at the key `apply` writes it at, so it can tell a create from an update accurately — `--dry-run=client` is local-only and cannot make that distinction.
 For an update, `diff` prints a unified diff between the fetched state and the local definition, identical in format to `dashboards update`'s own diff output.
 A document without `dash0.com/id` or `dash0.com/origin` is read at its inferred origin (see "Asset identifiers and idempotent upsert" in `dash0 skill show`), so an asset that `apply` already wrote there shows as an update, or as no change.
 A document that matches no existing asset is reported as a create.

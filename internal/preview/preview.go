@@ -27,6 +27,10 @@ type Change struct {
 	// does, so one PersesDashboard is "Dashboard" in text and
 	// "PersesDashboard" in JSON for both commands.
 	TextKind string
+	// Error is why Dash0 rejected the change in a server dry run.
+	Error string
+	// Warning says why Dash0 did not check the change in a server dry run.
+	Warning string
 }
 
 // TextKindName is the kind name text output shows for the change.
@@ -200,7 +204,9 @@ type changeJSON struct {
 	OriginOrID string `json:"originOrId"`
 	// Since is the --since ref a deletion came from. An agent deciding whether
 	// to approve a deletion needs it.
-	Since string `json:"since,omitempty"`
+	Since   string `json:"since,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Warning string `json:"warning,omitempty"`
 }
 
 type fileJSON struct {
@@ -218,7 +224,7 @@ func (p *Plan) WriteJSON(w io.Writer, fromDirectory bool, fileArg, since string)
 			if !change.Pending() {
 				continue
 			}
-			entry := changeJSON{Op: change.Op, Kind: asset.KindDisplayName(change.Kind), Name: change.Name, OriginOrID: change.OriginOrID}
+			entry := changeJSON{Op: change.Op, Kind: asset.KindDisplayName(change.Kind), Name: change.Name, OriginOrID: change.OriginOrID, Error: change.Error, Warning: change.Warning}
 			if change.Op == "delete" {
 				entry.Since = since
 			}
