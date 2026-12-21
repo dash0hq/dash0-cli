@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.31.0
+
+
+### Enhancements
+
+
+- `apply`: Catch what Dash0 would reject before you apply it: `apply --dry-run=server` has Dash0 run every check of each write and stores nothing (#493)
+  Unlike the local `--dry-run`, which is now also spelled `--dry-run=client`, it catches errors only Dash0 checks, such as an undefined variable in an annotation template, missing permissions, or a limit.
+  It reports every rejected document and fails.
+  AutoMerge settings have no server dry run yet; they are validated locally, with a warning.
+  
+
 ## 1.30.0
 
 
