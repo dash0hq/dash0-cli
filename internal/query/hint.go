@@ -3,6 +3,8 @@ package query
 import (
 	"fmt"
 	"io"
+
+	dashcolor "github.com/dash0hq/dash0-cli/internal/color"
 )
 
 // PrintEmptyResultHint tells the user which dataset a query that returned
@@ -17,5 +19,7 @@ func PrintEmptyResultHint(w io.Writer, dataset *string) {
 	if dataset != nil && *dataset != "" {
 		name = *dataset
 	}
-	fmt.Fprintf(w, "Hint: this query ran against dataset %q. Pass --dataset <dataset> to query another one, and run `dash0 -X datasets list` to list the datasets.\n", name)
+	o := dashcolor.StderrOutput()
+	hintPrefix := o.String("Hint:").Foreground(o.Color("6")).String()
+	fmt.Fprintf(w, "%s this query ran against dataset %q. Pass --dataset <dataset> to query another one, and run `dash0 -X datasets list` to list the datasets.\n", hintPrefix, name)
 }

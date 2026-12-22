@@ -182,7 +182,7 @@ func TestQueryLogs_NoEmptyResultHintWhenRecordsFound(t *testing.T) {
 	})
 
 	cmd := newExperimentalLogsCmd()
-	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "-o", "json"})
+	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "--limit", "0", "-o", "json"})
 
 	var err error
 	stderr := testutil.CaptureStderr(t, func() {

@@ -178,7 +178,7 @@ func TestQuerySpans_NoEmptyResultHintWhenSpansFound(t *testing.T) {
 	})
 
 	cmd := newExperimentalSpansCmd()
-	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "-o", "json"})
+	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "--limit", "0", "-o", "json"})
 
 	var err error
 	stderr := testutil.CaptureStderr(t, func() {
