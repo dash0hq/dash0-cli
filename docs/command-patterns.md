@@ -33,7 +33,7 @@ Each category has distinct patterns for flags, output, testing, and shared infra
 
 **What they do:** search and retrieve telemetry signals (logs, spans, traces, metrics).
 
-**Packages:** `internal/logging/` (`logs query`), `internal/tracing/` (`spans query`, `traces get`), `internal/metrics/` (`metrics instant`)
+**Packages:** `internal/logging/` (`logs query`), `internal/tracing/` (`spans query`, `traces get`), `internal/metrics/` (`metrics instant`, `metrics range`)
 
 **Characteristics:**
 - Time range flags: `--from`, `--to` (relative expressions like `now-1h` or absolute ISO 8601).

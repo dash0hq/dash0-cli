@@ -14,7 +14,7 @@ Each category has distinct patterns for flags, output, and behavior.
 | [Authentication](#authentication) | `login`, `logout` | Browser-based OAuth 2.0 + PKCE; per-profile |
 | [Configuration](#configuration) | `config profiles`, `config show` | Profile management, no API calls |
 | [Asset CRUD](#asset-crud-commands) | `dashboards`, `views`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, `apply`, `diff` | File-based input, `--dry-run`, five standard subcommands |
-| [Query](#query-commands) | `logs query`, `spans query`, `traces get`, `metrics instant`, `failed-checks query` | Time range, filters |
+| [Query](#query-commands) | `logs query`, `spans query`, `traces get`, `metrics instant`, `metrics range`, `failed-checks query` | Time range, filters |
 | [Send](#send-commands) | `logs send`, `spans send`, `debuginfo upload` | `logs send` and `spans send` are OTLP-based, with repeatable attribute flags; `debuginfo upload` is experimental and uploads to the Dash0 debuginfo gRPC service |
 | [Daemon](#daemon-commands) | `otlp proxy` | Long-running, signal-driven shutdown, experimental |
 | [Interactive](#interactive-commands) | `k8s pods watch`, `k8s deployments watch`, `k8s statefulsets watch`, `k8s daemonsets watch`, `k8s replicasets watch`, `k8s jobs watch`, `k8s cronjobs watch` | Full-screen terminal page, refreshes on a timer, experimental |
@@ -77,7 +77,7 @@ Using `--profile` or `DASH0_PROFILE` does not modify the active profile on disk 
 Passing `--profile ""` or `DASH0_PROFILE=""` is treated as "not set" and falls through to the next step.
 If the selected profile does not exist, the command fails before making any API call with a message listing the available profile names.
 
-Commands that read from the API (asset CRUD, `logs query`, `spans query`, `traces get`, `metrics instant`) require `api-url` and `auth-token`.
+Commands that read from the API (asset CRUD, `logs query`, `spans query`, `traces get`, `metrics instant`, `metrics range`) require `api-url` and `auth-token`.
 Commands that write via OTLP (`logs send`, `spans send`) and `debuginfo upload` require `otlp-url` and `auth-token`.
 
 ### Read the auth token from a file
@@ -3003,7 +3003,7 @@ They share a common set of characteristics:
 - Column flag: `--column` for customizing table/CSV output (see [custom columns](#custom-columns)).
 - Pagination: `--limit`.
 - Output formats: `table`, `json`, `csv` (no `wide` or `yaml`).
-- Sampling flag: `--precision` to disable [adaptive sampling](#precision-mode-adaptive-sampling) on `logs query` and `spans query` (`traces get` always disables it; `metrics instant` and `failed-checks query` do not honor it).
+- Sampling flag: `--precision` to disable [adaptive sampling](#precision-mode-adaptive-sampling) on `logs query` and `spans query` (`traces get` always disables it; `metrics instant`, `metrics range`, and `failed-checks query` do not honor it).
 - A deep link that reopens the same query in the Dash0 web app: on stderr in `table` and `csv` output, and as a `dash0ExplorerUrl` field in `json` output (see [explorer deep links](#explorer-deep-links)).
 
 ### `logs query`
@@ -3360,6 +3360,97 @@ Output as JSON:
 dash0 metrics instant --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o json
 ```
 
+### `metrics range`
+
+Run a PromQL range query against the Dash0 API, returning a datapoint per step for each time series.
+Requires `api-url` and `auth-token`.
+One call returns the whole series, so hourly counts over a day take one request instead of 24 `metrics instant` calls.
+
+With a raw PromQL expression:
+
+```bash
+dash0 metrics range --promql <promql> [--from <time>] [--to <time>] [--step <duration>] [--dataset <dataset>] [-o <format>]
+```
+
+With one or more `--filter` expressions (translated to PromQL label matchers):
+
+```bash
+dash0 metrics range --filter <filter> [--from <time>] [--to <time>] [--step <duration>] [--dataset <dataset>] [-o <format>]
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--promql` | | PromQL query expression; mutually exclusive with `--filter` |
+| `--filter` | | Filter as `key [operator] value`, translated to PromQL label matchers (repeatable); mutually exclusive with `--promql` |
+| `--from` | `now-1h` | Start of the range |
+| `--to` | `now` | End of the range |
+| `--step` | the range divided by 60 | Time between datapoints, such as `30s`, `5m`, or `1h`, or a number of seconds |
+| `--dataset` | | Dataset to query |
+| `-o` | `table` | Output format: `table`, `json`, or `csv` (default: `json` in agent mode) |
+| `--skip-header` | `false` | Omit the header row from `table` and `csv` output |
+| `--column` | | Label column to display (repeatable; `table` and `csv` only) |
+
+`--from` and `--to` accept `now`, `now-<duration>` with a unit of `h`, `m`, or `s` (such as `now-24h`), or an ISO 8601 timestamp.
+Without `--step`, the CLI divides the range into 60 steps, rounded up to whole seconds, so the default 1-hour range has a 1-minute step and a 24-hour range a 24-minute step.
+The CLI checks `--from`, `--to`, and `--step` before it calls the API, and fails when `--from` is not before `--to`.
+
+#### Output formats
+
+`table` and `csv` print one row per series and timestamp: the timestamp, the label columns, and the value.
+Without `--column`, every label in the result is a column, so the rows of different series stay apart.
+`--column` selects the label columns instead; `timestamp` and `value` are always included.
+Rows are sorted by series labels, then by time, so the same result prints the same way on every run.
+
+`json` prints the Prometheus response, with the query builder link in a `dash0ExplorerUrl` field.
+The `--column` flag is not supported with `-o json`.
+
+A link that opens the same PromQL and range in the Dash0 query builder is emitted alongside the results; see [explorer deep links](#explorer-deep-links).
+
+#### Examples
+
+Count error logs per service for each hour of the last day:
+
+```bash
+dash0 metrics range --promql 'sum by (service_name) (increase({otel_metric_name="dash0.logs", otel_log_severity_range="ERROR"}[1h]))' --from now-24h --step 1h
+```
+
+```
+TIMESTAMP                 service_name  VALUE
+2026-12-21T13:00:00.000Z  checkout      12
+2026-12-21T14:00:00.000Z  checkout      9
+...
+```
+
+Query the request rate over the last hour with the default step:
+
+```bash
+dash0 metrics range --promql 'sum(rate(http_server_request_duration_seconds_count[5m]))'
+```
+
+Query an absolute range in a specific dataset:
+
+```bash
+dash0 metrics range --promql 'sum(rate(http_server_request_duration_seconds_count[5m]))' --from 2024-01-25T10:00:00Z --to 2024-01-25T12:00:00Z --dataset production
+```
+
+Query with filters instead of PromQL:
+
+```bash
+dash0 metrics range --filter 'service.name is my-service' --step 5m
+```
+
+Output as CSV with one label column:
+
+```bash
+dash0 metrics range --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o csv --column service_name
+```
+
+Output as JSON:
+
+```bash
+dash0 metrics range --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o json
+```
+
 ### `failed-checks query`
 
 Query failed check instances (active or recently resolved issues raised by check rules) from Dash0 alerting.
@@ -3544,7 +3635,7 @@ dash0 spans query --precision disabled --filter "test.id is <id>"
 
 `traces get` does not accept `--precision` — it always disables adaptive sampling so the complete trace, including any spans that would otherwise be sampled out, is returned.
 
-The flag is not available on `metrics instant`: the Prometheus-compatible API the command uses does not honor the sampling field.
+The flag is not available on `metrics instant` and `metrics range`: the Prometheus-compatible API these commands use does not honor the sampling field.
 
 ### Custom columns
 
@@ -3624,7 +3715,7 @@ Using `--column` with `-o json` returns an error.
 
 ### Explorer deep links
 
-`logs query`, `spans query`, `failed-checks query`, `traces get`, and `metrics instant` print a link that reopens the same query in the Dash0 web app.
+`logs query`, `spans query`, `failed-checks query`, `traces get`, `metrics instant`, and `metrics range` print a link that reopens the same query in the Dash0 web app.
 The link carries the filters, the time range, and the dataset, so following it lands on the same result set in the web app, ready to narrow further or share with a colleague.
 
 Where the link appears depends on the output format:
@@ -3660,7 +3751,7 @@ $ dash0 logs query --filter "otel.log.severity.range is ERROR" -o json
 }
 ```
 
-The field sits next to the payload rather than wrapping it, so a consumer reading `.resourceLogs` (or `.issues`, for `failed-checks query`, or `.data`, for `metrics instant`) is unaffected.
+The field sits next to the payload rather than wrapping it, so a consumer reading `.resourceLogs` (or `.issues`, for `failed-checks query`, or `.data`, for `metrics instant` and `metrics range`) is unaffected.
 It is omitted entirely when no link could be built.
 
 > [!NOTE]
@@ -3676,9 +3767,10 @@ Which explorer each command opens:
 | `failed-checks query` | `/goto/alerting/failed-checks` | `--filter`, `--status`, `--active`, `--from`, `--to`, dataset |
 | `traces get` | `/goto/traces/explorer` | trace ID, dataset |
 | `metrics instant` | `/goto/metrics/query-builder` | PromQL from `--promql` or `--filter`, `--from`, dataset |
+| `metrics range` | `/goto/metrics/query-builder` | PromQL from `--promql` or `--filter`, `--from`, `--to`, dataset |
 
 On `failed-checks query`, `--status` and `--active` are expanded into their equivalent `dash0.issue.status` and `dash0.issue.end_time` filters before the link is built, so they are carried like any other filter.
-On `metrics instant`, the link carries the PromQL, so `--filter` reaches the query builder as the PromQL it translates to.
+On `metrics instant` and `metrics range`, the link carries the PromQL, so `--filter` reaches the query builder as the PromQL it translates to.
 The query builder draws a chart over a time range, so a link for a `--from` in the past opens the hour that ends at the evaluation time.
 Without `--from`, the link carries no time range, and the query builder opens on its default range, which ends now.
 A relative `--from` with a unit other than `h`, `m`, or `s`, such as `now-1d`, also carries no time range.

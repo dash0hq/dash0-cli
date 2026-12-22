@@ -65,7 +65,12 @@ func setTestEnv(t *testing.T, serverURL string) {
 }
 
 func TestInstantCmdWithPromql(t *testing.T) {
-	server := newTestServer(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, `{otel_metric_name="dash0.logs"}`, r.URL.Query().Get("query"))
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(newTestInstantResponse())
+	}))
 	defer server.Close()
 	setTestEnv(t, server.URL)
 
@@ -89,9 +94,7 @@ func TestInstantCmdWithDeprecatedQueryFlag(t *testing.T) {
 
 func TestInstantCmdWithFilter(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify that the filter was translated to PromQL.
-		queryParam := r.URL.Query().Get("query")
-		assert.Contains(t, queryParam, `otel_metric_name="dash0.logs"`)
+		assert.Equal(t, `{otel_metric_name="dash0.logs"}`, r.URL.Query().Get("query"))
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(newTestInstantResponse())

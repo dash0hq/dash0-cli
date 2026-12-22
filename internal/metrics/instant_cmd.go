@@ -88,12 +88,10 @@ func runInstant(cmd *cobra.Command, flags *instantFlags) error {
 		flags.from = flags.timeAlias
 	}
 
-	// Validate mutually exclusive --promql and --filter.
-	if flags.promql != "" && len(flags.filter) > 0 {
-		return fmt.Errorf("--promql and --filter are mutually exclusive; use one or the other")
-	}
-	if flags.promql == "" && len(flags.filter) == 0 {
-		return fmt.Errorf("either --promql or --filter must be specified")
+	// Validate --promql and --filter, and build PromQL from filters if needed.
+	promql, err := resolvePromQL(flags.promql, flags.filter)
+	if err != nil {
+		return err
 	}
 
 	// Parse and validate output format.
@@ -126,19 +124,6 @@ func runInstant(cmd *cobra.Command, flags *instantFlags) error {
 	dataset := flags.dataset
 	if dataset == "" {
 		dataset = cfg.Dataset
-	}
-
-	// Build PromQL from filters if needed.
-	promql := flags.promql
-	if len(flags.filter) > 0 {
-		filters, err := query.ParseFilters(flags.filter)
-		if err != nil {
-			return fmt.Errorf("failed to parse filter: %w", err)
-		}
-		promql, err = filtersToPromQL(filters)
-		if err != nil {
-			return err
-		}
 	}
 
 	// Normalize the evaluation timestamp.

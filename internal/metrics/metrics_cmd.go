@@ -13,6 +13,7 @@ func NewMetricsCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(newInstantCmd())
+	cmd.AddCommand(newRangeCmd())
 
 	return cmd
 }

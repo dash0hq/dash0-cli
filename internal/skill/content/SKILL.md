@@ -18,7 +18,7 @@ description: Use when working with Dash0 observability data or configuration via
 | Authentication | `login`, `logout` | Browser-based OAuth 2.0 + PKCE; per-profile |
 | Configuration | `config profiles`, `config show` | Profile management, no API calls |
 | Asset CRUD | `dashboards`, `views`, `check-rules`, `synthetic-checks`, `slos`, `evals`, `recording-rules`, `notification-channels`, `spam-filters`, `time-series-aggregations`, `signal-to-metrics-rules`, `sampling-rules`, `telemetry-transformation-rules`, `apply`, `diff` | File-based input, `--dry-run`, five standard subcommands |
-| Query | `logs query`, `spans query`, `traces get`, `metrics instant`, `failed-checks query` | Time range, filters |
+| Query | `logs query`, `spans query`, `traces get`, `metrics instant`, `metrics range`, `failed-checks query` | Time range, filters |
 | Send | `logs send`, `spans send`, `debuginfo upload` | `logs send` and `spans send` are OTLP-based, with repeatable attribute flags; `debuginfo upload` is experimental and uploads to the Dash0 debuginfo gRPC service |
 | Daemon | `otlp proxy` | Long-running, signal-driven shutdown, experimental |
 | Interactive | `k8s pods watch`, `k8s deployments watch`, and the other kinds | Full-screen terminal page, refreshes on a timer, experimental |
@@ -89,7 +89,7 @@ Read the `telemetry-transformation-rules` topic for priorities, signal/context c
 
 ## Filter syntax
 
-Query commands (`logs query`, `spans query`, `metrics instant --filter`, `failed-checks query`) accept `--filter` expressions in the form `key [operator] value` (operator defaults to `is` when omitted), or JSON filter criteria copied from the Dash0 UI. Multiple `--filter` flags combine with AND logic.
+Query commands (`logs query`, `spans query`, `metrics instant --filter`, `metrics range --filter`, `failed-checks query`) accept `--filter` expressions in the form `key [operator] value` (operator defaults to `is` when omitted), or JSON filter criteria copied from the Dash0 UI. Multiple `--filter` flags combine with AND logic.
 
 | Operator | Alias | Description |
 |----------|-------|-------------|
@@ -112,15 +112,15 @@ Common attribute keys: `service.name`, `otel.log.severity.number`, `otel.log.sev
 
 ## Precision mode (adaptive sampling)
 
-By default the API applies adaptive sampling to log and span queries for speed on large datasets, so results may leave out matches, and neither the output nor the API response says when they do. Pass `--precision disabled` to `logs query` or `spans query` for deterministic, complete results (higher latency) whenever the answer depends on every match: a lookup by trace, request, or user ID, a count of matches, or concluding from an empty result that something did not happen; `--precision adaptive` is the explicit default. `traces get` always disables sampling and doesn't accept the flag; `metrics instant` and `failed-checks query` don't honor it.
+By default the API applies adaptive sampling to log and span queries for speed on large datasets, so results may leave out matches, and neither the output nor the API response says when they do. Pass `--precision disabled` to `logs query` or `spans query` for deterministic, complete results (higher latency) whenever the answer depends on every match: a lookup by trace, request, or user ID, a count of matches, or concluding from an empty result that something did not happen; `--precision adaptive` is the explicit default. `traces get` always disables sampling and doesn't accept the flag; `metrics instant`, `metrics range`, and `failed-checks query` don't honor it.
 
 ## Explorer deep links
 
-`logs query`, `spans query`, `failed-checks query`, `traces get`, and `metrics instant` print a link that reopens the same query in the Dash0 web app, below the results, prefixed by `Open this query in Dash0:` (`Open this trace in Dash0:` for `traces get`). The link carries the filters, time range, and dataset, so it is what to hand a human who should look at the same result set.
+`logs query`, `spans query`, `failed-checks query`, `traces get`, `metrics instant`, and `metrics range` print a link that reopens the same query in the Dash0 web app, below the results, prefixed by `Open this query in Dash0:` (`Open this trace in Dash0:` for `traces get`). The link carries the filters, time range, and dataset, so it is what to hand a human who should look at the same result set.
 
 Where it appears depends on the format. In `json` output — the agent-mode default — it is a top-level `dash0ExplorerUrl` field, a sibling of `resourceLogs`/`resourceSpans`/`issues`/`data`, so reading stdout alone is enough. In `table` and `csv` output it goes to stderr instead, keeping the piped result stream clean.
 
-The field is omitted when no link could be built (an `api-url` host with a single label, such as `localhost`, or an IP address). It is emitted even when the query matched nothing. For `metrics instant`, the link opens the PromQL (from `--promql`, or the PromQL that `--filter` translates to) in the query builder.
+The field is omitted when no link could be built (an `api-url` host with a single label, such as `localhost`, or an IP address). It is emitted even when the query matched nothing. For `metrics instant` and `metrics range`, the link opens the PromQL (from `--promql`, or the PromQL that `--filter` translates to) in the query builder.
 
 Note that `logs query`, `spans query`, and `traces get` emit OTLP/JSON, and `dash0ExplorerUrl` is a Dash0 extension to it: a strict OpenTelemetry protobuf-JSON parser rejects unknown fields, so strip it with `jq 'del(.dash0ExplorerUrl)'` before feeding that output to one.
 
@@ -218,7 +218,7 @@ Run `dash0 skill show <topic>` for the reference content below, or read `referen
 | `login` | OAuth 2.0 login/logout and profile authentication states |
 | `logs` | Query and send log records |
 | `members` | Organization membership management |
-| `metrics` | Instant PromQL queries |
+| `metrics` | Instant and range PromQL queries |
 | `notification-channels` | Notification channel CRUD (organization-level, no dataset) |
 | `otlp` | Local OTLP forwarding proxy (`otlp proxy`) |
 | `recording-rules` | Recording rule CRUD (PrometheusRule CRD format) |

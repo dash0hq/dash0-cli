@@ -158,7 +158,7 @@ var topics = []topicSpec{
 	{name: "login", sections: []string{"profile auth states", "login", "logout"}},
 	{name: "logs", sections: []string{"logs query", "logs send"}},
 	{name: "members", sections: []string{"members list", "members invite", "members remove"}},
-	{name: "metrics", sections: []string{"metrics instant"}},
+	{name: "metrics", sections: []string{"metrics instant", "metrics range"}},
 	{
 		name:            "notification-channels",
 		quickRefRows:    []string{"Notification channels"},
