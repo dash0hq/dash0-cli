@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -466,4 +467,42 @@ func TestQueryLogs_ExplorerURLSendsAbsoluteTimesWithMilliseconds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "2026-11-15T09:00:00.000Z", link.Query().Get("from"))
 	assert.Equal(t, "2026-11-15T10:00:00.000Z", link.Query().Get("to"))
+}
+
+func TestQueryLogs_PageSize(t *testing.T) {
+	for _, tc := range []struct {
+		limit        string
+		wantPageSize int64
+	}{
+		{"150", 150},
+		{"500", 200},
+	} {
+		t.Run("limit "+tc.limit, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodPost, apiPathLogs, testutil.MockResponse{
+				StatusCode: http.StatusOK,
+				BodyFile:   fixtureQueryEmpty,
+				Validator:  testutil.RequireHeaders,
+			})
+
+			cmd := newExperimentalLogsCmd()
+			cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "--limit", tc.limit})
+
+			var err error
+			testutil.CaptureStdout(t, func() {
+				err = cmd.Execute()
+			})
+			require.NoError(t, err)
+
+			req := server.LastRequest()
+			require.NotNil(t, req)
+			var body dash0api.GetLogRecordsRequest
+			require.NoError(t, json.Unmarshal(req.Body, &body))
+			require.NotNil(t, body.Pagination)
+			require.NotNil(t, body.Pagination.Limit)
+			assert.Equal(t, tc.wantPageSize, *body.Pagination.Limit)
+		})
+	}
 }

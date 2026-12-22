@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	dash0api "github.com/dash0hq/dash0-api-client-go"
 	"github.com/dash0hq/dash0-cli/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -319,4 +320,42 @@ func TestQuerySpans_ExplorerURLIsEmbeddedInJSONOutput(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(output), &payload))
 	assert.Contains(t, payload, "dash0ExplorerUrl")
 	assert.Contains(t, payload, "resourceSpans")
+}
+
+func TestQuerySpans_PageSize(t *testing.T) {
+	for _, tc := range []struct {
+		limit        string
+		wantPageSize int64
+	}{
+		{"150", 150},
+		{"500", 200},
+	} {
+		t.Run("limit "+tc.limit, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodPost, apiPathSpans, testutil.MockResponse{
+				StatusCode: http.StatusOK,
+				BodyFile:   fixtureQueryEmpty,
+				Validator:  testutil.RequireHeaders,
+			})
+
+			cmd := newExperimentalSpansCmd()
+			cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "--limit", tc.limit})
+
+			var err error
+			testutil.CaptureStdout(t, func() {
+				err = cmd.Execute()
+			})
+			require.NoError(t, err)
+
+			req := server.LastRequest()
+			require.NotNil(t, req)
+			var body dash0api.GetSpansRequest
+			require.NoError(t, json.Unmarshal(req.Body, &body))
+			require.NotNil(t, body.Pagination)
+			require.NotNil(t, body.Pagination.Limit)
+			assert.Equal(t, tc.wantPageSize, *body.Pagination.Limit)
+		})
+	}
 }

@@ -300,7 +300,7 @@ func fetchTraceSpans(ctx context.Context, apiClient dash0api.Client, traceID str
 		TimeRange:  timeRange,
 		Dataset:    dataset,
 		Filter:     &filter,
-		Pagination: &dash0api.CursorPagination{Limit: dash0api.Int64(100)},
+		Pagination: &dash0api.CursorPagination{Limit: dash0api.Int64(query.MaxPageSize)},
 		Sampling:   sampling,
 	}
 
