@@ -3010,6 +3010,7 @@ They share a common set of characteristics:
 
 Query log records from Dash0.
 Requires `api-url` and `auth-token`.
+By default the results may leave out matching records; pass `--precision disabled` to look up a specific record or to count matches (see [Precision mode](#precision-mode-adaptive-sampling)).
 
 ```bash
 dash0 logs query [flags]
@@ -3105,6 +3106,7 @@ $ dash0 logs query --precision disabled --filter "test.id is <id>"
 
 Query spans from Dash0.
 Requires `api-url` and `auth-token`.
+By default the results may leave out matching spans; pass `--precision disabled` to look up a specific span or to count matches (see [Precision mode](#precision-mode-adaptive-sampling)).
 
 ```bash
 dash0 spans query [flags]
@@ -3510,7 +3512,8 @@ By default the Dash0 API applies [adaptive sampling](https://dash0.com/docs/dash
 The sampler intelligently samples telemetry data during query execution to keep queries fast on large datasets, while returning statistically representative results.
 All telemetry data is stored and available; adaptive sampling only affects how queries are executed, not what data is kept.
 
-The representative-but-incomplete trade-off is fine for exploration, but for narrow lookups that expect every match — scripted lookups by trace ID, request ID, or any other near-unique attribute — a single matching log or span can be omitted from the response.
+The representative-but-incomplete trade-off is fine for exploration, but not when the answer depends on every match.
+A lookup by trace ID, request ID, or any other near-unique attribute can miss the one matching log or span, a count of matches can come out too low, and an empty result does not prove that nothing matched.
 
 Pass `--precision disabled` to `logs query` or `spans query` to switch the request to **Precision mode**, the API equivalent of the [Precision toggle](https://dash0.com/docs/dash0/miscellaneous/glossary/adaptive-sampling) in the Dash0 UI.
 Precision mode keeps queries deterministic at the cost of higher latency on large windows.
@@ -3521,6 +3524,13 @@ The flag accepts either value of the API's sampling mode:
 - `--precision adaptive` — explicit form of the default; useful when overriding a profile or environment-set default in scripts.
 
 When the flag is omitted, the request leaves the sampling field unset and the server applies its default (currently `adaptive`).
+
+Neither the output nor the API response says whether a result was sampled, so treat results without `--precision disabled` as possibly incomplete.
+Pass `--precision disabled` when the answer depends on every match:
+
+- Looking up a specific record or span, such as by trace ID, request ID, or user ID.
+- Counting matches, such as the number of errors in a time range.
+- Concluding that something did not happen because the query returned nothing.
 
 ```bash
 # Narrow lookup: always return every matching log
