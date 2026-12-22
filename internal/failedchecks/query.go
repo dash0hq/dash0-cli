@@ -186,11 +186,6 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 
 	totalLimit := int64(flags.Limit)
 
-	const jsonMaxLimit int64 = 100
-	if format == queryFormatJSON && totalLimit > jsonMaxLimit {
-		return fmt.Errorf("json output is limited to %d records; use --limit %d or lower, or choose a different output format", jsonMaxLimit, jsonMaxLimit)
-	}
-
 	timeRange := dash0api.TimeReferenceRange{
 		From: dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.From)),
 		To:   dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.To)),

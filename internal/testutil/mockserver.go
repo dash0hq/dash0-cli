@@ -64,9 +64,9 @@ const (
 	FixtureTracesGetWithLinks = "traces/get_with_links.json"
 
 	// Members fixtures
-	FixtureMembersListSuccess   = "members/list_success.json"
-	FixtureMembersListEmpty     = "members/list_empty.json"
-	FixtureMembersUnauthorized  = "members/error_unauthorized.json"
+	FixtureMembersListSuccess  = "members/list_success.json"
+	FixtureMembersListEmpty    = "members/list_empty.json"
+	FixtureMembersUnauthorized = "members/error_unauthorized.json"
 
 	// Synthetic checks fixtures
 	FixtureSyntheticChecksListSuccess   = "syntheticchecks/list_success.json"
@@ -740,6 +740,14 @@ func CaptureStdout(t testing.TB, fn func()) string {
 	// Redirect stdout to the pipe
 	os.Stdout = w
 
+	// Read while fn runs, so output larger than the pipe buffer does not block fn.
+	var buf bytes.Buffer
+	copied := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&buf, r)
+		close(copied)
+	}()
+
 	// Run the function
 	fn()
 
@@ -747,10 +755,36 @@ func CaptureStdout(t testing.TB, fn func()) string {
 	w.Close()
 	os.Stdout = oldStdout
 
-	// Read the captured output
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
+	<-copied
 	r.Close()
 
 	return buf.String()
+}
+
+// CursorPages answers each request with the next page of pages, chosen by the
+// request's pagination.cursor, and sets cursors.after on every page but the last.
+func CursorPages(t *testing.T, pages []map[string]any) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Pagination struct {
+				Cursor string `json:"cursor"`
+			} `json:"pagination"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		index := 0
+		if request.Pagination.Cursor != "" {
+			_, err := fmt.Sscanf(request.Pagination.Cursor, "page-%d", &index)
+			require.NoError(t, err)
+		}
+		require.Less(t, index, len(pages), "request for a page after the last one")
+		page := map[string]any{}
+		for key, value := range pages[index] {
+			page[key] = value
+		}
+		if index+1 < len(pages) {
+			page["cursors"] = map[string]any{"after": fmt.Sprintf("page-%d", index+1)}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(page))
+	}
 }

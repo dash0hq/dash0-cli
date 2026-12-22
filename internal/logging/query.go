@@ -204,11 +204,6 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 
 	totalLimit := int64(flags.Limit)
 
-	const jsonMaxLimit int64 = 100
-	if format == queryFormatJSON && totalLimit > jsonMaxLimit {
-		return fmt.Errorf("json output is limited to %d records; use --limit %d or lower, or choose a different output format", jsonMaxLimit, jsonMaxLimit)
-	}
-
 	timeRange := dash0api.TimeReferenceRange{
 		From: dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.From)),
 		To:   dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.To)),
@@ -336,15 +331,23 @@ func iterateRecords(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64
 	return total, iter.Err()
 }
 
-// countRecords counts the total number of log records in a slice of ResourceLogs.
-func countRecords(resourceLogs []dash0api.ResourceLogs) int64 {
-	var count int64
-	for _, rl := range resourceLogs {
-		for _, sl := range rl.ScopeLogs {
-			count += int64(len(sl.LogRecords))
+// truncateResourceLogs keeps at most limit log records of rl, so JSON output
+// that spans several pages stops at --limit like table and CSV output do.
+func truncateResourceLogs(rl dash0api.ResourceLogs, limit int64) (dash0api.ResourceLogs, int64) {
+	var kept int64
+	scopeLogs := make([]dash0api.ScopeLogs, 0, len(rl.ScopeLogs))
+	for _, sl := range rl.ScopeLogs {
+		if kept >= limit {
+			break
 		}
+		if int64(len(sl.LogRecords)) > limit-kept {
+			sl.LogRecords = sl.LogRecords[:limit-kept]
+		}
+		kept += int64(len(sl.LogRecords))
+		scopeLogs = append(scopeLogs, sl)
 	}
-	return count
+	rl.ScopeLogs = scopeLogs
+	return rl, kept
 }
 
 func streamTable(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, skipHeader bool, cols []query.ColumnDef) error {
@@ -392,14 +395,15 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit
 	var totalRecords int64
 
 	for iter.Next() {
-		rl := iter.Current()
-		allResourceLogs = append(allResourceLogs, *rl)
-
+		rl := *iter.Current()
 		if totalLimit > 0 {
-			totalRecords += countRecords([]dash0api.ResourceLogs{*rl})
-			if totalRecords >= totalLimit {
-				break
-			}
+			var kept int64
+			rl, kept = truncateResourceLogs(rl, totalLimit-totalRecords)
+			totalRecords += kept
+		}
+		allResourceLogs = append(allResourceLogs, rl)
+		if totalLimit > 0 && totalRecords >= totalLimit {
+			break
 		}
 	}
 	if err := iter.Err(); err != nil {

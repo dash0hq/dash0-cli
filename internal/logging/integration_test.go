@@ -4,6 +4,7 @@ package logging
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,11 +18,11 @@ import (
 )
 
 const (
-	apiPathLogs              = "/api/logs"
-	fixtureQuerySuccess      = "logs/query_success.json"
-	fixtureQueryEmpty        = "logs/query_empty.json"
-	fixtureLogsUnauthorized  = "dashboards/error_unauthorized.json"
-	testLogsAuthToken        = "auth_test_token"
+	apiPathLogs             = "/api/logs"
+	fixtureQuerySuccess     = "logs/query_success.json"
+	fixtureQueryEmpty       = "logs/query_empty.json"
+	fixtureLogsUnauthorized = "dashboards/error_unauthorized.json"
+	testLogsAuthToken       = "auth_test_token"
 )
 
 // newExperimentalLogsCmd creates a root command with the --experimental persistent
@@ -193,16 +194,42 @@ func TestQueryLogs_Unauthorized(t *testing.T) {
 	assert.Contains(t, err.Error(), "authentication failed")
 }
 
-func TestQueryLogs_OtlpJsonLimitExceeded(t *testing.T) {
+func TestQueryLogs_JsonPaginatesPastOneHundredRecords(t *testing.T) {
 	testutil.SetupTestEnv(t)
 
+	logPage := func(page int) map[string]any {
+		records := make([]map[string]any, 100)
+		for i := range records {
+			records[i] = map[string]any{"body": map[string]any{"stringValue": fmt.Sprintf("page %d record %d", page, i)}}
+		}
+		return map[string]any{"resourceLogs": []any{map[string]any{
+			"resource":  map[string]any{},
+			"scopeLogs": []any{map[string]any{"logRecords": records}},
+		}}}
+	}
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnDefault(testutil.CursorPages(t, []map[string]any{logPage(0), logPage(1), logPage(2)}))
+
 	cmd := newExperimentalLogsCmd()
-	cmd.SetArgs([]string{"logs", "query", "--api-url", "http://unused", "--auth-token", testLogsAuthToken, "-o", "json", "--limit", "200"})
+	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "-o", "json", "--limit", "250"})
 
-	err := cmd.Execute()
+	var err error
+	output := testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.NoError(t, err)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "json output is limited to 100 records")
+	var result dash0api.GetLogRecordsResponse
+	require.NoError(t, json.Unmarshal([]byte(output), &result))
+	var records int
+	for _, resourceLogs := range result.ResourceLogs {
+		for _, scopeLogs := range resourceLogs.ScopeLogs {
+			records += len(scopeLogs.LogRecords)
+		}
+	}
+	assert.Equal(t, 250, records)
+	assert.Len(t, server.Requests(), 3)
+	assert.Contains(t, output, `"dash0ExplorerUrl"`)
 }
 
 func TestQueryLogs_RequestParams(t *testing.T) {
