@@ -112,7 +112,7 @@ Common attribute keys: `service.name`, `otel.log.severity.number`, `otel.log.sev
 
 ## Precision mode (adaptive sampling)
 
-By default the API applies adaptive sampling to log and span queries for speed on large datasets. Pass `--precision disabled` to `logs query` or `spans query` for deterministic, complete results (higher latency) on narrow lookups like a specific trace or request ID; `--precision adaptive` is the explicit default. `traces get` always disables sampling and doesn't accept the flag; `metrics instant` and `failed-checks query` don't honor it.
+By default the API applies adaptive sampling to log and span queries for speed on large datasets, so results may leave out matches, and neither the output nor the API response says when they do. Pass `--precision disabled` to `logs query` or `spans query` for deterministic, complete results (higher latency) whenever the answer depends on every match: a lookup by trace, request, or user ID, a count of matches, or concluding from an empty result that something did not happen; `--precision adaptive` is the explicit default. `traces get` always disables sampling and doesn't accept the flag; `metrics instant` and `failed-checks query` don't honor it.
 
 ## Explorer deep links
 

@@ -1,0 +1,19 @@
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: enhancement
+
+# The name of the component, or a single word describing the area of concern, (e.g. dashboards, config, apply)
+component: logs, spans
+
+# A brief description of the change. Surround your text with quotes ("") if it needs to start with a backtick (`).
+note: "The docs and the dash0-cli Agent Skill now tell you, and AI agents, to pass `--precision disabled` to `logs query` and `spans query` when the answer depends on every match"
+
+# One or more tracking issues or pull requests related to the change
+issues: [503]
+
+# (Optional) One or more lines of additional information to render under the main entry.
+# These lines will be padded with 2 spaces and then inlined below the main entry.
+# Use pipe (|) for multiline entries.
+subtext: |
+  By default these queries use adaptive sampling, which can leave out matching records, and the output does not say when it did.
+  Use `--precision disabled` to look up a specific record or span, to count matches, or before concluding from an empty result that something did not happen.
+change_logs: []

@@ -6,6 +6,7 @@
 
 Query spans from Dash0.
 Requires `api-url` and `auth-token`.
+By default the results may leave out matching spans; pass `--precision disabled` to look up a specific span or to count matches (see "Precision mode (adaptive sampling)" in `dash0 skill show`).
 
 ```bash
 dash0 spans query [flags]

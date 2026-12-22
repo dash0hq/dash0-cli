@@ -602,7 +602,8 @@ dash0 logs query --precision disabled --filter "test.id is <id>"
 ```
 
 See the [filter syntax reference](docs/commands.md#filter-syntax) for the full list of operators.
-Pass `--precision disabled` to turn off [adaptive sampling](docs/commands.md#precision-mode-adaptive-sampling) when a narrow filter must always return every match.
+By default the results may leave out matching records, and the output does not say when it does.
+Pass `--precision disabled` to turn off [adaptive sampling](docs/commands.md#precision-mode-adaptive-sampling) when you look up a specific record or count matches.
 
 ### Tracing
 
@@ -666,7 +667,8 @@ dash0 spans query --precision disabled --filter "test.id is <id>"
 ```
 
 See the [filter syntax reference](docs/commands.md#filter-syntax) for the full list of operators.
-Pass `--precision disabled` to turn off [adaptive sampling](docs/commands.md#precision-mode-adaptive-sampling) for narrow lookups that must always return every match.
+By default the results may leave out matching spans, and the output does not say when it does.
+Pass `--precision disabled` to turn off [adaptive sampling](docs/commands.md#precision-mode-adaptive-sampling) when you look up a specific span or count matches.
 
 #### Getting a trace from Dash0
 
