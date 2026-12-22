@@ -104,11 +104,13 @@ func TestRange_TableOutput(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(run.stdout), "\n")
 	require.Len(t, lines, 5)
-	assert.Equal(t, []string{"TIMESTAMP", "service_name", "VALUE"}, strings.Fields(lines[0]))
-	assert.Equal(t, []string{"2025-12-22T10:40:00.000Z", "checkout", "1"}, strings.Fields(lines[1]))
-	assert.Equal(t, []string{"2025-12-22T11:40:00.000Z", "checkout", "2"}, strings.Fields(lines[2]))
-	assert.Equal(t, []string{"2025-12-22T10:40:00.000Z", "frontend", "3"}, strings.Fields(lines[3]))
-	assert.Equal(t, []string{"2025-12-22T11:40:00.000Z", "frontend", "4"}, strings.Fields(lines[4]))
+	assert.Equal(t, []string{
+		"TIMESTAMP                 service_name  VALUE",
+		"2025-12-22T10:40:00.000Z  checkout      1",
+		"2025-12-22T11:40:00.000Z  checkout      2",
+		"2025-12-22T10:40:00.000Z  frontend      3",
+		"2025-12-22T11:40:00.000Z  frontend      4",
+	}, lines)
 	assert.Contains(t, run.stderr, "Open this query in Dash0:")
 }
 

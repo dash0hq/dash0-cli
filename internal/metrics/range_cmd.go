@@ -225,20 +225,20 @@ func resolveRangeColumns(columns []string, response *QueryRangeResponse) ([]quer
 	if len(columns) > 0 {
 		return resolveMetricColumns(columns, queryFormatTable)
 	}
-	keys := map[string]struct{}{}
+	widths := map[string]int{}
 	for _, result := range response.Data.Result {
-		for label := range result.Metric {
-			keys[label] = struct{}{}
+		for label, labelValue := range result.Metric {
+			widths[label] = max(widths[label], len(label), len(labelValue))
 		}
 	}
-	labels := make([]string, 0, len(keys))
-	for label := range keys {
+	labels := make([]string, 0, len(widths))
+	for label := range widths {
 		labels = append(labels, label)
 	}
 	sort.Strings(labels)
 	cols := []query.ColumnDef{timestampColumn}
 	for _, label := range labels {
-		cols = append(cols, query.ColumnDef{Key: rangeLabelKey(label), Header: label})
+		cols = append(cols, query.ColumnDef{Key: rangeLabelKey(label), Header: label, Width: widths[label]})
 	}
 	return append(cols, valueColumn), nil
 }
