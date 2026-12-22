@@ -238,7 +238,7 @@ func resolveRangeColumns(columns []string, response *QueryRangeResponse) ([]quer
 	sort.Strings(labels)
 	cols := []query.ColumnDef{timestampColumn}
 	for _, label := range labels {
-		cols = append(cols, query.ColumnDef{Key: label, Header: label})
+		cols = append(cols, query.ColumnDef{Key: rangeLabelKey(label), Header: label})
 	}
 	return append(cols, valueColumn), nil
 }
@@ -260,10 +260,25 @@ func flattenRangeResult(response *QueryRangeResponse) []map[string]string {
 		values := results[i].Values
 		sort.SliceStable(values, func(left, right int) bool { return sampleTime(values[left]) < sampleTime(values[right]) })
 		for _, value := range values {
-			rows = append(rows, flattenInstantResult(results[i].Metric, value))
+			row := flattenInstantResult(results[i].Metric, value)
+			for label, labelValue := range results[i].Metric {
+				if key := rangeLabelKey(label); key != label {
+					row[key] = labelValue
+				}
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows
+}
+
+// rangeLabelKey keeps a label named timestamp or value apart from the
+// timestamp and value columns, which would otherwise overwrite it.
+func rangeLabelKey(label string) string {
+	if label == query.AliasTimestamp || label == query.AliasValue {
+		return "label:" + label
+	}
+	return label
 }
 
 func seriesKey(metric map[string]string) string {

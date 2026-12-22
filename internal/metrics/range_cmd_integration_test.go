@@ -3,6 +3,7 @@
 package metrics
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -145,6 +146,42 @@ func TestRange_JSONOutput(t *testing.T) {
 	assert.Equal(t, "now-24h", explorerURL.Query().Get("from"))
 	assert.Equal(t, "now", explorerURL.Query().Get("to"))
 	assert.NotContains(t, run.stderr, "Open this query in Dash0:")
+}
+
+func TestRange_JSONKeepsWarningsAndInfos(t *testing.T) {
+	body := `{"status":"success","data":{"resultType":"matrix","result":[]},"warnings":["partial result"],"infos":["slow query"]}`
+	run := runRangeCmd(t, http.StatusOK, body, "--promql", "up", "-o", "json")
+	require.NoError(t, run.err)
+
+	var response map[string]any
+	require.NoError(t, json.Unmarshal([]byte(run.stdout), &response))
+	assert.Equal(t, []any{"partial result"}, response["warnings"])
+	assert.Equal(t, []any{"slow query"}, response["infos"])
+}
+
+func TestRange_LabelsNamedTimestampOrValueKeepTheirValues(t *testing.T) {
+	body := `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"timestamp":"label-ts","value":"label-value"},"values":[[1766400000,"7"]]}]}}`
+	run := runRangeCmd(t, http.StatusOK, body, "--promql", "up", "-o", "csv")
+	require.NoError(t, run.err)
+
+	records, err := csv.NewReader(strings.NewReader(run.stdout)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, []string{"timestamp", "label:timestamp", "label:value", "value"}, records[0])
+	assert.Equal(t, []string{"2025-12-22T10:40:00.000Z", "label-ts", "label-value", "7"}, records[1])
+}
+
+func TestRange_FailedQueryStatus(t *testing.T) {
+	run := runRangeCmd(t, http.StatusOK, `{"status":"error","error":"boom"}`, "--promql", "up")
+	require.Error(t, run.err)
+	assert.Contains(t, run.err.Error(), "query failed: boom")
+}
+
+func TestRange_UnparseableResponse(t *testing.T) {
+	run := runRangeCmd(t, http.StatusOK, `{"status":1}`, "--promql", "up")
+	require.Error(t, run.err)
+	assert.Contains(t, run.err.Error(), "cannot unmarshal")
+	assert.Empty(t, run.stdout)
 }
 
 func TestRange_AgentModeDefaultsToJSON(t *testing.T) {

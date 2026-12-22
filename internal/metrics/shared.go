@@ -45,8 +45,10 @@ type QueryRangeResponse struct {
 			Values [][]any   `json:"values"`
 		} `json:"result"`
 	} `json:"data"`
-	Error     string `json:"error,omitempty"`
-	ErrorType string `json:"errorType,omitempty"`
+	Error     string   `json:"error,omitempty"`
+	ErrorType string   `json:"errorType,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
+	Infos     []string `json:"infos,omitempty"`
 	// Set by the CLI, not by the API: the query builder link for -o json.
 	Dash0ExplorerURL string `json:"dash0ExplorerUrl,omitempty"`
 }
