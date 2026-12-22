@@ -1,0 +1,22 @@
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: enhancement
+
+# The name of the component, or a single word describing the area of concern, (e.g. dashboards, config)
+component: logs, spans, failed-checks
+
+# A brief description of the change.  Surround your text with quotes ("") if it needs to start with a backtick (`).
+note: "`logs query`, `spans query`, and `failed-checks query` return more than 100 records with `-o json`."
+
+# Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
+issues: [502]
+
+# (Optional) One or more lines of additional information to render under the main note.
+# Use pipe (|) for multiline entries.
+subtext: |
+  `-o json --limit 250` used to fail with "json output is limited to 100 records".
+  JSON output now reads as many pages as `--limit` needs, like table and CSV output, and stops at exactly `--limit` records.
+
+# Optional: The change log or logs in which this entry should be included.
+# e.g. '[user]' or '[user, api]'
+# Include 'user' if the change is user-facing.
+change_logs: []

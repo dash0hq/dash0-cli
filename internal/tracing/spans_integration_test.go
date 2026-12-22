@@ -4,6 +4,7 @@ package tracing
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -192,16 +193,50 @@ func TestQuerySpans_Unauthorized(t *testing.T) {
 	assert.Contains(t, err.Error(), "authentication failed")
 }
 
-func TestQuerySpans_OtlpJsonLimitExceeded(t *testing.T) {
+func TestQuerySpans_JsonPaginatesPastOneHundredSpans(t *testing.T) {
 	testutil.SetupTestEnv(t)
 
+	spanPage := func(page int) map[string]any {
+		spans := make([]map[string]any, 100)
+		for i := range spans {
+			spans[i] = map[string]any{
+				"traceId":           "0af7651916cd43dd8448eb211c80319c",
+				"spanId":            fmt.Sprintf("%016x", page*100+i),
+				"name":              "GET /api/users",
+				"kind":              2,
+				"startTimeUnixNano": "1706198400000000000",
+				"endTimeUnixNano":   "1706198400100000000",
+				"status":            map[string]any{},
+			}
+		}
+		return map[string]any{"resourceSpans": []any{map[string]any{
+			"resource":   map[string]any{},
+			"scopeSpans": []any{map[string]any{"spans": spans}},
+		}}}
+	}
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnDefault(testutil.CursorPages(t, []map[string]any{spanPage(0), spanPage(1), spanPage(2)}))
+
 	cmd := newExperimentalSpansCmd()
-	cmd.SetArgs([]string{"spans", "query", "--api-url", "http://unused", "--auth-token", testSpansAuthToken, "-o", "json", "--limit", "200"})
+	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "-o", "json", "--limit", "250"})
 
-	err := cmd.Execute()
+	var err error
+	output := testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.NoError(t, err)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "json output is limited to 100 records")
+	var result dash0api.GetSpansResponse
+	require.NoError(t, json.Unmarshal([]byte(output), &result))
+	var spans int
+	for _, resourceSpans := range result.ResourceSpans {
+		for _, scopeSpans := range resourceSpans.ScopeSpans {
+			spans += len(scopeSpans.Spans)
+		}
+	}
+	assert.Equal(t, 250, spans)
+	assert.Len(t, server.Requests(), 3)
+	assert.Contains(t, output, `"dash0ExplorerUrl"`)
 }
 
 func TestQuerySpans_RequestParams(t *testing.T) {

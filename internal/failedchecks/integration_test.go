@@ -4,8 +4,11 @@ package failedchecks
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -200,6 +203,48 @@ func TestQueryFailedChecks_CSV(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, output, "dash0.issue.check_rule_name,dash0.issue.status,dash0.issue.start_time,dash0.issue.summary")
 	assert.Contains(t, output, "BLOCK DEPLOYMENTS")
+}
+
+func TestQueryFailedChecks_JsonPaginatesPastOneHundredIssues(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	fixture, err := os.ReadFile(filepath.Join(testutil.FixturesDir(), fixtureQuerySuccess))
+	require.NoError(t, err)
+	var success struct {
+		Issues []map[string]any `json:"issues"`
+	}
+	require.NoError(t, json.Unmarshal(fixture, &success))
+	issuePage := func(page int) map[string]any {
+		issues := make([]map[string]any, 100)
+		for i := range issues {
+			issue := map[string]any{}
+			for key, value := range success.Issues[0] {
+				issue[key] = value
+			}
+			issue["id"] = fmt.Sprintf("issue-%d-%d", page, i)
+			issues[i] = issue
+		}
+		return map[string]any{"issues": issues}
+	}
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.OnDefault(testutil.CursorPages(t, []map[string]any{issuePage(0), issuePage(1), issuePage(2)}))
+
+	cmd := newFailedChecksCmd()
+	cmd.SetArgs([]string{"failed-checks", "query", "--api-url", server.URL, "--auth-token", testFailedChecksToken, "-o", "json", "--limit", "250"})
+
+	output := testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.NoError(t, err)
+
+	var result struct {
+		Issues           []json.RawMessage `json:"issues"`
+		Dash0ExplorerUrl string            `json:"dash0ExplorerUrl"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output), &result))
+	assert.Len(t, result.Issues, 250)
+	assert.Len(t, server.Requests(), 3)
+	assert.NotEmpty(t, result.Dash0ExplorerUrl)
 }
 
 func TestQueryFailedChecks_Unauthorized(t *testing.T) {

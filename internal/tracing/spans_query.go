@@ -216,11 +216,6 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 
 	totalLimit := int64(flags.Limit)
 
-	const jsonMaxLimit int64 = 100
-	if format == queryFormatJSON && totalLimit > jsonMaxLimit {
-		return fmt.Errorf("json output is limited to %d records; use --limit %d or lower, or choose a different output format", jsonMaxLimit, jsonMaxLimit)
-	}
-
 	timeRange := dash0api.TimeReferenceRange{
 		From: dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.From)),
 		To:   dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.To)),
@@ -360,15 +355,23 @@ func iterateSpans(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64,
 	return total, iter.Err()
 }
 
-// countSpans counts the total number of spans in a slice of ResourceSpans.
-func countSpans(resourceSpans []dash0api.ResourceSpans) int64 {
-	var count int64
-	for _, rs := range resourceSpans {
-		for _, ss := range rs.ScopeSpans {
-			count += int64(len(ss.Spans))
+// truncateResourceSpans keeps at most limit spans of rs, so JSON output that
+// spans several pages stops at --limit like table and CSV output do.
+func truncateResourceSpans(rs dash0api.ResourceSpans, limit int64) (dash0api.ResourceSpans, int64) {
+	var kept int64
+	scopeSpans := make([]dash0api.ScopeSpans, 0, len(rs.ScopeSpans))
+	for _, ss := range rs.ScopeSpans {
+		if kept >= limit {
+			break
 		}
+		if int64(len(ss.Spans)) > limit-kept {
+			ss.Spans = ss.Spans[:limit-kept]
+		}
+		kept += int64(len(ss.Spans))
+		scopeSpans = append(scopeSpans, ss)
 	}
-	return count
+	rs.ScopeSpans = scopeSpans
+	return rs, kept
 }
 
 func streamTable(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, skipHeader bool, cols []query.ColumnDef) error {
@@ -416,14 +419,15 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimi
 	var totalSpans int64
 
 	for iter.Next() {
-		rs := iter.Current()
-		allResourceSpans = append(allResourceSpans, *rs)
-
+		rs := *iter.Current()
 		if totalLimit > 0 {
-			totalSpans += countSpans([]dash0api.ResourceSpans{*rs})
-			if totalSpans >= totalLimit {
-				break
-			}
+			var kept int64
+			rs, kept = truncateResourceSpans(rs, totalLimit-totalSpans)
+			totalSpans += kept
+		}
+		allResourceSpans = append(allResourceSpans, rs)
+		if totalLimit > 0 && totalSpans >= totalLimit {
+			break
 		}
 	}
 	if err := iter.Err(); err != nil {
