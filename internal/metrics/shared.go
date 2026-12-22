@@ -47,6 +47,28 @@ type QueryRangeResponse struct {
 	} `json:"data"`
 	Error     string `json:"error,omitempty"`
 	ErrorType string `json:"errorType,omitempty"`
+	// Set by the CLI, not by the API: the query builder link for -o json.
+	Dash0ExplorerURL string `json:"dash0ExplorerUrl,omitempty"`
+}
+
+// resolvePromQL checks that exactly one of --promql and --filter is set, and
+// returns the PromQL to run: the --promql expression, or the filters
+// translated to PromQL label matchers.
+func resolvePromQL(promql string, filterFlags []string) (string, error) {
+	if promql != "" && len(filterFlags) > 0 {
+		return "", fmt.Errorf("--promql and --filter are mutually exclusive; use one or the other")
+	}
+	if promql == "" && len(filterFlags) == 0 {
+		return "", fmt.Errorf("either --promql or --filter must be specified")
+	}
+	if promql != "" {
+		return promql, nil
+	}
+	filters, err := query.ParseFilters(filterFlags)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse filter: %w", err)
+	}
+	return filtersToPromQL(filters)
 }
 
 // queryFormat represents the output format for metrics commands.

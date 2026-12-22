@@ -101,3 +101,84 @@ Output as JSON:
 ```bash
 dash0 metrics instant --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o json
 ```
+
+### `metrics range`
+
+Run a PromQL range query against the Dash0 API, returning a datapoint per step for each time series.
+Requires `api-url` and `auth-token`.
+One call returns the whole series, so hourly counts over a day take one request instead of 24 `metrics instant` calls.
+
+With a raw PromQL expression:
+
+```bash
+dash0 metrics range --promql <promql> [--from <time>] [--to <time>] [--step <duration>] [--dataset <dataset>] [-o <format>]
+```
+
+With one or more `--filter` expressions (translated to PromQL label matchers):
+
+```bash
+dash0 metrics range --filter <filter> [--from <time>] [--to <time>] [--step <duration>] [--dataset <dataset>] [-o <format>]
+```
+
+_For the exact, always-current flag list, run `dash0 --agent-mode metrics range --help`._
+
+`--from` and `--to` accept `now`, `now-<duration>` with a unit of `h`, `m`, or `s` (such as `now-24h`), or an ISO 8601 timestamp.
+Without `--step`, the CLI divides the range into 60 steps, rounded up to whole seconds, so the default 1-hour range has a 1-minute step and a 24-hour range a 24-minute step.
+The CLI checks `--from`, `--to`, and `--step` before it calls the API, and fails when `--from` is not before `--to`.
+
+#### Output formats
+
+`table` and `csv` print one row per series and timestamp: the timestamp, the label columns, and the value.
+Without `--column`, every label in the result is a column, so the rows of different series stay apart.
+`--column` selects the label columns instead; `timestamp` and `value` are always included.
+Rows are sorted by series labels, then by time, so the same result prints the same way on every run.
+
+`json` prints the Prometheus response, with the query builder link in a `dash0ExplorerUrl` field.
+The `--column` flag is not supported with `-o json`.
+
+A link that opens the same PromQL and range in the Dash0 query builder is emitted alongside the results; see "Explorer deep links" in `dash0 skill show`.
+
+#### Examples
+
+Count error logs per service for each hour of the last day:
+
+```bash
+dash0 metrics range --promql 'sum by (service_name) (increase({otel_metric_name="dash0.logs", otel_log_severity_range="ERROR"}[1h]))' --from now-24h --step 1h
+```
+
+```
+TIMESTAMP                 service_name  VALUE
+2026-12-21T13:00:00.000Z  checkout      12
+2026-12-21T14:00:00.000Z  checkout      9
+...
+```
+
+Query the request rate over the last hour with the default step:
+
+```bash
+dash0 metrics range --promql 'sum(rate(http_server_request_duration_seconds_count[5m]))'
+```
+
+Query an absolute range in a specific dataset:
+
+```bash
+dash0 metrics range --promql 'sum(rate(http_server_request_duration_seconds_count[5m]))' --from 2024-01-25T10:00:00Z --to 2024-01-25T12:00:00Z --dataset production
+```
+
+Query with filters instead of PromQL:
+
+```bash
+dash0 metrics range --filter 'service.name is my-service' --step 5m
+```
+
+Output as CSV with one label column:
+
+```bash
+dash0 metrics range --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o csv --column service_name
+```
+
+Output as JSON:
+
+```bash
+dash0 metrics range --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o json
+```

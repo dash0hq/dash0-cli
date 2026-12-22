@@ -344,7 +344,7 @@ Enable it explicitly with `--agent-mode` or `DASH0_AGENT_MODE=true`, or let it a
 
 When agent mode is active, the CLI:
 
-- **Defaults output to JSON** — all data retrieval commands (`list`, `get`, `query`, `config show`, `metrics instant`) output JSON instead of tables, without needing `-o json`.
+- **Defaults output to JSON** — all data retrieval commands (`list`, `get`, `query`, `config show`, `metrics instant`, `metrics range`) output JSON instead of tables, without needing `-o json`.
 - **Returns `--help` as structured JSON** — flags, subcommands, aliases, and metadata are machine-parseable.
 - **Emits errors as JSON on stderr** — `{"error": "...", "hint": "..."}` instead of colored text.
 - **Skips confirmation prompts** — destructive operations (`delete`, `remove`) proceed without asking, equivalent to `--force`.
@@ -722,6 +722,11 @@ dash0 metrics instant --filter 'service.name is my-service'
 ```bash
 # Output as CSV with specific columns
 dash0 metrics instant --promql 'sum by (service_name) (rate(http_server_request_duration_seconds_count[5m]))' -o csv --column value --column service_name
+```
+
+```bash
+# Range query — hourly error log counts per service over the last 24 hours, in one request
+dash0 metrics range --promql 'sum by (service_name) (increase({otel_metric_name="dash0.logs", otel_log_severity_range="ERROR"}[1h]))' --from now-24h --step 1h
 ```
 
 ### Alerting
