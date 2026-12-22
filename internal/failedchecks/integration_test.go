@@ -485,3 +485,41 @@ func TestQueryFailedChecks_ExplorerURLOfferedForEmptyResult(t *testing.T) {
 	assert.Equal(t, []dash0api.DeeplinkFilter{{Key: "priority", Operator: "is", Value: "p1"}},
 		decodeExplorerFilters(t, u), "the link still reproduces the query that matched nothing")
 }
+
+func TestQueryFailedChecks_PageSize(t *testing.T) {
+	for _, tc := range []struct {
+		limit        string
+		wantPageSize int64
+	}{
+		{"150", 150},
+		{"500", 200},
+	} {
+		t.Run("limit "+tc.limit, func(t *testing.T) {
+			testutil.SetupTestEnv(t)
+
+			server := testutil.NewMockServer(t, testutil.FixturesDir())
+			server.On(http.MethodPost, apiPathFailedChecks, testutil.MockResponse{
+				StatusCode: http.StatusOK,
+				BodyFile:   fixtureQueryEmpty,
+				Validator:  testutil.RequireHeaders,
+			})
+
+			cmd := newFailedChecksCmd()
+			cmd.SetArgs([]string{"failed-checks", "query", "--api-url", server.URL, "--auth-token", testFailedChecksToken, "--limit", tc.limit})
+
+			var err error
+			testutil.CaptureStdout(t, func() {
+				err = cmd.Execute()
+			})
+			require.NoError(t, err)
+
+			req := server.LastRequest()
+			require.NotNil(t, req)
+			var body dash0api.GetFailedChecksRequest
+			require.NoError(t, json.Unmarshal(req.Body, &body))
+			require.NotNil(t, body.Pagination)
+			require.NotNil(t, body.Pagination.Limit)
+			assert.Equal(t, tc.wantPageSize, *body.Pagination.Limit)
+		})
+	}
+}

@@ -258,3 +258,32 @@ func TestGetTrace_ExplorerURLIsEmbeddedInJSONOutput(t *testing.T) {
 	assert.Contains(t, explorerURL, "trace_id=0af7651916cd43dd8448eb211c80319c",
 		"the link must carry the trace that was requested")
 }
+
+func TestGetTrace_RequestsLargestPageSize(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathSpans, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureGetSuccess,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalTracesCmd()
+	cmd.SetArgs([]string{"traces", "get", "0af7651916cd43dd8448eb211c80319c",
+		"--api-url", server.URL, "--auth-token", testTracesAuthToken})
+
+	var err error
+	testutil.CaptureStdout(t, func() {
+		err = cmd.Execute()
+	})
+	require.NoError(t, err)
+
+	last := server.LastRequest()
+	require.NotNil(t, last)
+	var req dash0api.GetSpansRequest
+	require.NoError(t, json.Unmarshal(last.Body, &req))
+	require.NotNil(t, req.Pagination)
+	require.NotNil(t, req.Pagination.Limit)
+	assert.Equal(t, int64(200), *req.Pagination.Limit)
+}

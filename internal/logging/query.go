@@ -209,13 +209,6 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 		return fmt.Errorf("json output is limited to %d records; use --limit %d or lower, or choose a different output format", jsonMaxLimit, jsonMaxLimit)
 	}
 
-	// Use a reasonable page size for API requests, independent of the total limit.
-	const defaultPageSize int64 = 100
-	pageSize := defaultPageSize
-	if totalLimit > 0 && totalLimit < pageSize {
-		pageSize = totalLimit
-	}
-
 	timeRange := dash0api.TimeReferenceRange{
 		From: dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.From)),
 		To:   dash0api.TimeReferenceFromString(query.NormalizeTimestamp(flags.To)),
@@ -229,7 +222,7 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 		Dataset:   dataset,
 		Filter:    filters,
 		Pagination: &dash0api.CursorPagination{
-			Limit: dash0api.Int64(pageSize),
+			Limit: dash0api.Int64(query.PageSize(totalLimit)),
 		},
 		Sampling: sampling,
 	}
