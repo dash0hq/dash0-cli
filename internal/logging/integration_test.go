@@ -84,6 +84,117 @@ func TestQueryLogs_Empty(t *testing.T) {
 	assert.Contains(t, output, "No log records found.")
 }
 
+// An empty result from a dataset the user did not mean to query looks like
+// "no data", so the hint names the dataset the query ran against.
+func TestQueryLogs_EmptyResultHintNamesDefaultDataset(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	t.Setenv("DASH0_DATASET", "")
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathLogs, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQueryEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalLogsCmd()
+	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken})
+
+	var err error
+	var stdout string
+	stderr := testutil.CaptureStderr(t, func() {
+		stdout = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "No log records found.")
+	assert.NotContains(t, stdout, "Hint:")
+	assert.Contains(t, stderr, `Hint: this query ran against dataset "default".`)
+	assert.Contains(t, stderr, "--dataset <dataset>")
+	assert.Contains(t, stderr, "dash0 -X datasets list")
+}
+
+// In JSON output, which agent mode uses by default, the hint goes to stderr
+// only, so stdout stays a valid JSON document.
+func TestQueryLogs_EmptyResultHintKeepsJSONValid(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathLogs, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQueryEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalLogsCmd()
+	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "--dataset", "staging", "-o", "json"})
+
+	var err error
+	var stdout string
+	stderr := testutil.CaptureStderr(t, func() {
+		stdout = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &doc), "stdout must stay valid JSON")
+	assert.Contains(t, stderr, `Hint: this query ran against dataset "staging".`)
+}
+
+func TestQueryLogs_EmptyResultHintStaysOffStdoutInCSV(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathLogs, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQueryEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalLogsCmd()
+	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "--dataset", "staging", "-o", "csv"})
+
+	var err error
+	var stdout string
+	stderr := testutil.CaptureStderr(t, func() {
+		stdout = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "Hint:")
+	assert.Contains(t, stderr, `Hint: this query ran against dataset "staging".`)
+}
+
+func TestQueryLogs_NoEmptyResultHintWhenRecordsFound(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathLogs, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQuerySuccess,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalLogsCmd()
+	cmd.SetArgs([]string{"logs", "query", "--api-url", server.URL, "--auth-token", testLogsAuthToken, "-o", "json"})
+
+	var err error
+	stderr := testutil.CaptureStderr(t, func() {
+		_ = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "Hint:")
+}
+
 func TestQueryLogs_OtlpJsonFormat(t *testing.T) {
 	testutil.SetupTestEnv(t)
 

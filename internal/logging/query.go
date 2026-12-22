@@ -228,21 +228,27 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 
 	iter := apiClient.GetLogRecordsIter(ctx, &request)
 
+	var total int64
 	switch format {
 	case queryFormatTable:
-		err = streamTable(iter, totalLimit, flags.SkipHeader, cols)
+		total, err = streamTable(iter, totalLimit, flags.SkipHeader, cols)
 	case queryFormatCSV:
-		err = streamCSV(iter, totalLimit, flags.SkipHeader, cols)
+		total, err = streamCSV(iter, totalLimit, flags.SkipHeader, cols)
 	case queryFormatJSON:
-		return collectAndRenderJSON(iter, totalLimit, explorerURL)
+		total, err = collectAndRenderJSON(iter, totalLimit, explorerURL)
 	default:
 		return fmt.Errorf("unknown format: %s", format)
 	}
 	if err != nil {
 		return err
 	}
-	// Off stdout, so piped table and csv results stay clean.
-	query.PrintExplorerURL(os.Stderr, query.ExplorerLabelQuery, explorerURL)
+	// Off stdout, so piped table and csv results, and JSON, stay clean.
+	if total == 0 {
+		query.PrintEmptyResultHint(os.Stderr, dataset)
+	}
+	if format != queryFormatJSON {
+		query.PrintExplorerURL(os.Stderr, query.ExplorerLabelQuery, explorerURL)
+	}
 	return nil
 }
 
@@ -350,7 +356,7 @@ func truncateResourceLogs(rl dash0api.ResourceLogs, limit int64) (dash0api.Resou
 	return rl, kept
 }
 
-func streamTable(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, skipHeader bool, cols []query.ColumnDef) error {
+func streamTable(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, skipHeader bool, cols []query.ColumnDef) (int64, error) {
 	var rows []map[string]string
 
 	total, err := iterateRecords(iter, totalLimit, func(r flatRecord) {
@@ -358,26 +364,26 @@ func streamTable(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, s
 		rows = append(rows, values)
 	})
 	if err != nil {
-		return client.HandleAPIError(err, client.ErrorContext{AssetType: logRecordsAssetType})
+		return 0, client.HandleAPIError(err, client.ErrorContext{AssetType: logRecordsAssetType})
 	}
 	if total == 0 {
 		fmt.Println("No log records found.")
 	} else {
 		query.RenderTable(os.Stdout, cols, rows, skipHeader)
 	}
-	return nil
+	return total, nil
 }
 
-func streamCSV(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, skipHeader bool, cols []query.ColumnDef) error {
+func streamCSV(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, skipHeader bool, cols []query.ColumnDef) (int64, error) {
 	w := csv.NewWriter(os.Stdout)
 	if !skipHeader {
 		if err := query.WriteCSVHeader(w, cols); err != nil {
-			return err
+			return 0, err
 		}
 		w.Flush()
 	}
 
-	_, err := iterateRecords(iter, totalLimit, func(r flatRecord) {
+	total, err := iterateRecords(iter, totalLimit, func(r flatRecord) {
 		values := query.BuildValues(r.values(), cols, r.rawAttrs)
 		if err := query.WriteCSVRow(w, cols, values); err != nil {
 			return
@@ -385,12 +391,12 @@ func streamCSV(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, ski
 		w.Flush()
 	})
 	if err != nil {
-		return client.HandleAPIError(err, client.ErrorContext{AssetType: logRecordsAssetType})
+		return 0, client.HandleAPIError(err, client.ErrorContext{AssetType: logRecordsAssetType})
 	}
-	return nil
+	return total, nil
 }
 
-func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, explorerURL string) error {
+func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit int64, explorerURL string) (int64, error) {
 	var allResourceLogs []dash0api.ResourceLogs
 	var totalRecords int64
 
@@ -400,6 +406,10 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit
 			var kept int64
 			rl, kept = truncateResourceLogs(rl, totalLimit-totalRecords)
 			totalRecords += kept
+		} else {
+			for _, s := range rl.ScopeLogs {
+				totalRecords += int64(len(s.LogRecords))
+			}
 		}
 		allResourceLogs = append(allResourceLogs, rl)
 		if totalLimit > 0 && totalRecords >= totalLimit {
@@ -407,7 +417,7 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit
 		}
 	}
 	if err := iter.Err(); err != nil {
-		return client.HandleAPIError(err, client.ErrorContext{AssetType: logRecordsAssetType})
+		return 0, client.HandleAPIError(err, client.ErrorContext{AssetType: logRecordsAssetType})
 	}
 
 	if allResourceLogs == nil {
@@ -418,7 +428,7 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceLogs], totalLimit
 	}, explorerURL)
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(wrapper)
+	return totalRecords, encoder.Encode(wrapper)
 }
 
 // extractBodyString extracts a string representation from an AnyValue.

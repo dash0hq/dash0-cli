@@ -19,6 +19,17 @@ Absolute timestamps are normalized to millisecond precision, so `2024-01-25T10:0
 
 A link that reopens the same query in the Dash0 logs explorer is emitted alongside the results — see "Explorer deep links" in `dash0 skill show`.
 
+When no log records match, the command prints a hint on stderr that names the dataset the query ran against, and points at `--dataset` and at `dash0 -X datasets list`.
+Without a dataset from a flag, an environment variable, or the profile, the query runs against `default`.
+The hint is on stderr in every output format, so JSON on stdout stays valid.
+The CLI does not check whether the dataset exists.
+
+```bash
+$ dash0 logs query
+No log records found.
+Hint: this query ran against dataset "default". Pass --dataset <dataset> to query another one, and run `dash0 -X datasets list` to list the datasets.
+```
+
 Query recent logs (last 15 minutes, up to 50 records):
 
 ```bash

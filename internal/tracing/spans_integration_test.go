@@ -86,6 +86,111 @@ func TestQuerySpans_Empty(t *testing.T) {
 	assert.Contains(t, output, "No spans found.")
 }
 
+func TestQuerySpans_EmptyResultHintNamesDataset(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathSpans, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQueryEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalSpansCmd()
+	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "--dataset", "staging", "-o", "csv"})
+
+	var err error
+	var stdout string
+	stderr := testutil.CaptureStderr(t, func() {
+		stdout = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "Hint:")
+	assert.Contains(t, stderr, `Hint: this query ran against dataset "staging".`)
+	assert.Contains(t, stderr, "dash0 -X datasets list")
+}
+
+func TestQuerySpans_EmptyResultHintNamesDefaultDatasetInTable(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	t.Setenv("DASH0_DATASET", "")
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathSpans, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQueryEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalSpansCmd()
+	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken})
+
+	var err error
+	var stdout string
+	stderr := testutil.CaptureStderr(t, func() {
+		stdout = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "Hint:")
+	assert.Contains(t, stderr, `Hint: this query ran against dataset "default".`)
+}
+
+func TestQuerySpans_EmptyResultHintKeepsJSONValid(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathSpans, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQueryEmpty,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalSpansCmd()
+	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "--dataset", "staging", "-o", "json"})
+
+	var err error
+	var stdout string
+	stderr := testutil.CaptureStderr(t, func() {
+		stdout = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &doc), "stdout must stay valid JSON")
+	assert.Contains(t, stderr, `Hint: this query ran against dataset "staging".`)
+}
+
+func TestQuerySpans_NoEmptyResultHintWhenSpansFound(t *testing.T) {
+	testutil.SetupTestEnv(t)
+
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodPost, apiPathSpans, testutil.MockResponse{
+		StatusCode: http.StatusOK,
+		BodyFile:   fixtureQuerySuccess,
+		Validator:  testutil.RequireHeaders,
+	})
+
+	cmd := newExperimentalSpansCmd()
+	cmd.SetArgs([]string{"spans", "query", "--api-url", server.URL, "--auth-token", testSpansAuthToken, "-o", "json"})
+
+	var err error
+	stderr := testutil.CaptureStderr(t, func() {
+		_ = testutil.CaptureStdout(t, func() {
+			err = cmd.Execute()
+		})
+	})
+
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "Hint:")
+}
+
 func TestQuerySpans_OtlpJsonFormat(t *testing.T) {
 	testutil.SetupTestEnv(t)
 
