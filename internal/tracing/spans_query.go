@@ -240,21 +240,27 @@ func runQuery(cmd *cobra.Command, flags *queryFlags) error {
 
 	iter := apiClient.GetSpansIter(ctx, &request)
 
+	var total int64
 	switch format {
 	case queryFormatTable:
-		err = streamTable(iter, totalLimit, flags.SkipHeader, cols)
+		total, err = streamTable(iter, totalLimit, flags.SkipHeader, cols)
 	case queryFormatCSV:
-		err = streamCSV(iter, totalLimit, flags.SkipHeader, cols)
+		total, err = streamCSV(iter, totalLimit, flags.SkipHeader, cols)
 	case queryFormatJSON:
-		return collectAndRenderJSON(iter, totalLimit, explorerURL)
+		total, err = collectAndRenderJSON(iter, totalLimit, explorerURL)
 	default:
 		return fmt.Errorf("unknown format: %s", format)
 	}
 	if err != nil {
 		return err
 	}
-	// Off stdout, so piped table and csv results stay clean.
-	query.PrintExplorerURL(os.Stderr, query.ExplorerLabelQuery, explorerURL)
+	// Off stdout, so piped table and csv results, and JSON, stay clean.
+	if total == 0 {
+		query.PrintEmptyResultHint(os.Stderr, dataset)
+	}
+	if format != queryFormatJSON {
+		query.PrintExplorerURL(os.Stderr, query.ExplorerLabelQuery, explorerURL)
+	}
 	return nil
 }
 
@@ -374,7 +380,7 @@ func truncateResourceSpans(rs dash0api.ResourceSpans, limit int64) (dash0api.Res
 	return rs, kept
 }
 
-func streamTable(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, skipHeader bool, cols []query.ColumnDef) error {
+func streamTable(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, skipHeader bool, cols []query.ColumnDef) (int64, error) {
 	var rows []map[string]string
 
 	total, err := iterateSpans(iter, totalLimit, func(r flatSpanRecord) {
@@ -382,26 +388,26 @@ func streamTable(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, 
 		rows = append(rows, values)
 	})
 	if err != nil {
-		return client.HandleAPIError(err, client.ErrorContext{AssetType: spansAssetType})
+		return 0, client.HandleAPIError(err, client.ErrorContext{AssetType: spansAssetType})
 	}
 	if total == 0 {
 		fmt.Println("No spans found.")
 	} else {
 		query.RenderTable(os.Stdout, cols, rows, skipHeader)
 	}
-	return nil
+	return total, nil
 }
 
-func streamCSV(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, skipHeader bool, cols []query.ColumnDef) error {
+func streamCSV(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, skipHeader bool, cols []query.ColumnDef) (int64, error) {
 	w := csv.NewWriter(os.Stdout)
 	if !skipHeader {
 		if err := query.WriteCSVHeader(w, cols); err != nil {
-			return err
+			return 0, err
 		}
 		w.Flush()
 	}
 
-	_, err := iterateSpans(iter, totalLimit, func(r flatSpanRecord) {
+	total, err := iterateSpans(iter, totalLimit, func(r flatSpanRecord) {
 		values := query.BuildValues(r.values(), cols, r.rawAttrs)
 		if err := query.WriteCSVRow(w, cols, values); err != nil {
 			return
@@ -409,12 +415,12 @@ func streamCSV(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, sk
 		w.Flush()
 	})
 	if err != nil {
-		return client.HandleAPIError(err, client.ErrorContext{AssetType: spansAssetType})
+		return 0, client.HandleAPIError(err, client.ErrorContext{AssetType: spansAssetType})
 	}
-	return nil
+	return total, nil
 }
 
-func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, explorerURL string) error {
+func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimit int64, explorerURL string) (int64, error) {
 	var allResourceSpans []dash0api.ResourceSpans
 	var totalSpans int64
 
@@ -424,6 +430,10 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimi
 			var kept int64
 			rs, kept = truncateResourceSpans(rs, totalLimit-totalSpans)
 			totalSpans += kept
+		} else {
+			for _, s := range rs.ScopeSpans {
+				totalSpans += int64(len(s.Spans))
+			}
 		}
 		allResourceSpans = append(allResourceSpans, rs)
 		if totalLimit > 0 && totalSpans >= totalLimit {
@@ -431,7 +441,7 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimi
 		}
 	}
 	if err := iter.Err(); err != nil {
-		return client.HandleAPIError(err, client.ErrorContext{AssetType: spansAssetType})
+		return 0, client.HandleAPIError(err, client.ErrorContext{AssetType: spansAssetType})
 	}
 
 	if allResourceSpans == nil {
@@ -442,5 +452,5 @@ func collectAndRenderJSON(iter *dash0api.Iter[dash0api.ResourceSpans], totalLimi
 	}, explorerURL)
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(wrapper)
+	return totalSpans, encoder.Encode(wrapper)
 }

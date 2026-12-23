@@ -18,6 +18,8 @@ Both `--from` and `--to` accept relative expressions like `now-1h` or absolute I
 
 A link that reopens the same query in the Dash0 traces explorer is emitted alongside the results — see "Explorer deep links" in `dash0 skill show`.
 
+When no spans match, the command prints the same dataset hint on stderr as `logs query` (see `dash0 skill show logs`).
+
 Query recent spans (last 15 minutes, up to 50 spans):
 
 ```bash
