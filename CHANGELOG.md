@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- next version -->
 
+## 1.32.0
+
+
+### Enhancements
+
+
+- `logs, spans, traces, failed-checks`: `logs query`, `spans query`, `traces get`, and `failed-checks query` need half as many API requests for large results: they fetch up to 200 records per request instead of 100 (#501)
+  A `--limit` below 200 still requests only that many records.
+  
+
+- `logs, spans, failed-checks`: `logs query`, `spans query`, and `failed-checks query` return more than 100 records with `-o json`. (#502)
+  `-o json --limit 250` used to fail with "json output is limited to 100 records".
+  JSON output now reads as many pages as `--limit` needs, like table and CSV output, and stops at exactly `--limit` records.
+  
+
+- `logs, spans`: The docs and the dash0-cli Agent Skill now tell you, and AI agents, to pass `--precision disabled` to `logs query` and `spans query` when the answer depends on every match (#503)
+  By default these queries use adaptive sampling, which can leave out matching records, and the output does not say when it did.
+  Use `--precision disabled` to look up a specific record or span, to count matches, or before concluding from an empty result that something did not happen.
+  
+
+- `logs, spans`: See which dataset an empty `logs query` or `spans query` ran against: when nothing matches, a hint on stderr names the dataset (#504)
+  The hint points at `--dataset` and at `dash0 -X datasets list`, so you can query the dataset that holds your data.
+  It goes to stderr in every output format, also in JSON output and agent mode, so JSON on stdout stays valid.
+  
+
+- `metrics`: Get a metric over time in one call: `dash0 metrics range` runs a PromQL range query and returns a datapoint per step for each series (#507)
+  For example, `--from now-24h --step 1h` returns hourly values for the last day, where `metrics instant` needed one call per hour.
+  It takes the same `--promql`, `--filter`, `--column`, and `-o` flags as `metrics instant`; without `--step`, the range is split into 60 steps.
+  
+
 ## 1.31.0
 
 
