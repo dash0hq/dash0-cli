@@ -1,0 +1,4 @@
+change_type: bug_fix
+component: diff
+note: "`diff --since` no longer lists an asset as pending deletion after it has already been deleted."
+issues: [447]

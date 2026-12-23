@@ -128,7 +128,7 @@ func runDiff(ctx context.Context, flags *diffFlags) error {
 	}
 
 	if sincePlan != nil {
-		if err := dropEmptyInferredOrigins(ctx, apiClient, sincePlan, dataset); err != nil {
+		if err := dropAlreadyDeletedAssets(ctx, apiClient, sincePlan, dataset); err != nil {
 			return err
 		}
 	}
@@ -291,28 +291,41 @@ func checkInferredOriginWrites(planned []plannedDoc, dataset *string) error {
 	return nil
 }
 
-// dropEmptyInferredOrigins leaves out a deletion at an inferred origin that
-// holds nothing or a soft-deleted asset, because apply --since reads it there
-// and skips the delete.
-func dropEmptyInferredOrigins(ctx context.Context, apiClient dash0api.Client, sincePlan *gitutil.SincePlan, dataset *string) error {
+// dropAlreadyDeletedAssets verifies pending deletions for assets that can be
+// read by key. A missing ID can still refer to an asset written at its origin.
+func dropAlreadyDeletedAssets(ctx context.Context, apiClient dash0api.Client, sincePlan *gitutil.SincePlan, dataset *string) error {
 	kept := sincePlan.Plan.ByIdentifier[:0]
 	for _, deletion := range sincePlan.Plan.ByIdentifier {
-		if deletion.AtInferredOrigin {
-			deleted, err := asset.GetRoutedAsset(ctx, apiClient, deletion.Kind, deletion.Identifier, dataset)
-			ectx := client.ErrorContext{AssetType: asset.KindDisplayName(deletion.Kind), AssetID: deletion.Identifier}
-			if dash0api.IsNotFound(err) {
-				asset.WarnNothingAtInferredOrigin(os.Stderr, deletion.Identifier)
-				continue
-			}
-			if err != nil {
-				return client.HandleAPIError(err, ectx)
-			}
-			if deleted {
-				client.PrintAlreadyDeleted(ectx)
-				continue
+		behavior, _ := asset.DeleteBehaviorOf(deletion.Kind)
+		if behavior.Read == nil || (deletion.Kind == "checkrule" && sincePlan.DeclaredCheckRuleIDs[deletion.Identifier]) {
+			kept = append(kept, deletion)
+			continue
+		}
+
+		key := deletion.Identifier
+		deleted, err := behavior.Read(ctx, apiClient, key, dataset)
+		if dash0api.IsNotFound(err) && !deletion.AtInferredOrigin {
+			if fallback, _ := deletion.RoutedFallback(dataset, sincePlan.DeclaredRoutedKeys); fallback != "" && fallback != key {
+				key = fallback
+				deleted, err = behavior.Read(ctx, apiClient, key, dataset)
 			}
 		}
-		kept = append(kept, deletion)
+		ectx := client.ErrorContext{AssetType: asset.KindDisplayName(deletion.Kind), AssetID: key}
+		switch {
+		case dash0api.IsNotFound(err) && deletion.AtInferredOrigin:
+			asset.WarnNothingAtInferredOrigin(os.Stderr, key)
+		case dash0api.IsNotFound(err), err == nil && deleted:
+			client.PrintAlreadyDeleted(ectx)
+		case err != nil:
+			if behavior.WrongDataset != nil {
+				if explained := behavior.WrongDataset(err, key); explained != nil {
+					return explained
+				}
+			}
+			return client.HandleAPIError(err, ectx)
+		default:
+			kept = append(kept, deletion)
+		}
 	}
 	sincePlan.Plan.ByIdentifier = kept
 	return nil

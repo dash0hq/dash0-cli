@@ -452,14 +452,7 @@ func (index checkRuleNameIndex) resolve(name string) (string, error) {
 // the current files still declare is never a fallback, because this run
 // writes the asset there.
 func routedDeleteKey(dataset *string, d gitutil.Deletion, declared map[string]bool, get func(key string) error) (string, error) {
-	kept := d.InferredOriginKept
-	fallback := d.Alias
-	if fallback == "" && d.InferredOriginName != "" && !kept {
-		fallback = asset.InferKindOrigin(d.Kind, d.InferredOriginName, dataset)
-		if declared[fallback] {
-			fallback, kept = "", true
-		}
-	}
+	fallback, kept := d.RoutedFallback(dataset, declared)
 	if fallback == "" && !kept && !d.AtInferredOrigin {
 		return d.Identifier, nil
 	}
