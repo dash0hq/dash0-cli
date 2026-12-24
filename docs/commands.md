@@ -834,7 +834,7 @@ Aliases: `remove`
 | Recording rules | `dash0 recording-rules <subcommand>` | Uses PrometheusRule CRD format |
 | Notification channels | `dash0 notification-channels <subcommand>` | Organization-level (no `--dataset`) |
 | Spam filters | `dash0 spam-filters <subcommand>` | Dataset-scoped; `create`/`update` accept v1alpha1 (`spec.contexts`) and v1alpha2 (`spec.context`). The `dash0.com/enabled` annotation turns a filter off; see [Spam filters](#spam-filters) |
-| Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
+| Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one. The `wide` and `csv` list formats add [`LABELS`](#rule-labels) |
 | Signal-to-metrics rules | `dash0 signal-to-metrics-rules <subcommand>` (alias `s2m`) | Dataset-scoped. `kind: Dash0SignalToMetrics`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Also has `test`, which counts the signals a rule matches without creating it; see [Signal-to-metrics rules](#signal-to-metrics-rules) |
 | Sampling rules | `dash0 sampling-rules <subcommand>` | Dataset-scoped. `kind: Dash0Sampling`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). Writes require the organization admin role. The first enabled rule in a dataset turns sampling on; see [Sampling rules](#sampling-rules) |
 | Telemetry transformation rules | `dash0 telemetry-transformation-rules <subcommand>` | Dataset-scoped, no short top-level alias. `kind: Dash0TelemetryTransformationRule`; `dash0.com/id` is read first, then `dash0.com/origin`, as for the [routing rule](#routing-rule). List output omits stored examples |
@@ -1174,12 +1174,13 @@ Human output defaults to `table`; agent mode defaults to `json`.
 | `--limit` | `-l` | `list` | Maximum number of results, default 50 |
 | `--all` | `-a` | `list` | Return all results, ignoring the limit |
 | `--skip-header` | | `list` | Omit the header from `table`, `wide`, and `csv` |
+| `--label` | | `list` | Only list rules that carry this [label](#rule-labels); repeat to require several |
 | `--file` | `-f` | `create`, `update` | Required YAML/JSON input path, or `-` for stdin |
 | `--dry-run` | | `create`, `update` | Validate or show a replacement diff without writing |
 | `--force` | | `delete` | Skip confirmation; tolerate a not-found response |
 
 `list` supports `table`, `wide`, `csv`, `json`, and `yaml`.
-Table output has `NAME`, `ID`, `SIGNAL`, and `ENABLED` columns; `wide` and CSV add `DATASET` and `ORIGIN`.
+Table output has `NAME`, `ID`, `SIGNAL`, and `ENABLED` columns; `wide` and CSV add `DATASET`, `ORIGIN`, and `LABELS`.
 It deliberately omits stored `spec.examples`, including in JSON and YAML, so it is not a safe complete backup.
 Single-rule `get -o yaml` or `get -o json` returns the full rule with its examples.
 Do not feed a list export into a replacement unless deleting all stored examples is intentional.
@@ -2791,11 +2792,13 @@ An origin is unique across the organization, so `get` finds a rule whatever `--d
 | `--name` | Only list rules whose display name or metric name contains this text, or whose ID equals it |
 | `--origin-prefix` | Only list rules whose origin starts with this prefix |
 
+`--label` filters by [rule label](#rule-labels), in the CLI instead of the API, also before the limit.
+
 Write the value of `--enabled` with `=`, as in `--enabled=false`.
 `--enabled false` fails with an error, because a boolean flag does not take the next argument as its value.
 
 The `table` format shows `NAME`, `ID`, `SIGNAL`, `METRIC`, and `ENABLED`.
-The `wide` and `csv` formats add `DATASET` and `ORIGIN`.
+The `wide` and `csv` formats add `DATASET`, `ORIGIN`, and [`LABELS`](#rule-labels).
 
 List the disabled rules for spans:
 
@@ -2843,7 +2846,7 @@ The `apiVersion` of a document selects the schema: `v1alpha1` has a list of sign
 
 `list` and `get` return each filter in the apiVersion it is stored in, so a `v1alpha2` filter keeps its `spec.context`.
 The `table` format shows `NAME`, `ID`, `CONTEXT`, and `ENABLED`.
-The `wide` and `csv` formats add `APIVERSION`, `FILTERS`, `DATASET`, and `ORIGIN`.
+The `wide` and `csv` formats add `APIVERSION`, `FILTERS`, `DATASET`, `ORIGIN`, and [`LABELS`](#rule-labels).
 
 ```bash
 $ dash0 spam-filters list
@@ -2916,12 +2919,12 @@ Sampling rule "Keep checkout errors" created (id: 4b7e2d91-3c5a-4f08-9e61-2a8d7c
 To try a rule without turning sampling on, create it with `enabled: false`.
 
 `list` summarizes each rule's conditions in the `CONDITIONS` column and shows OTTL expressions as `ottl`; use `-o yaml` for the full definitions.
-The `wide` and `csv` formats add `RATE LIMIT`, `DATASET`, and `ORIGIN`:
+The `wide` and `csv` formats add `RATE LIMIT`, `DATASET`, `ORIGIN`, and [`LABELS`](#rule-labels):
 
 ```bash
 $ dash0 sampling-rules list -o wide
-NAME                                      ID                                    ENABLED   CONDITIONS                                RATE LIMIT  DATASET          ORIGIN
-Keep checkout errors                      4b7e2d91-3c5a-4f08-9e61-2a8d7c4f1b35  true      and(ottl, error)                          100         default          dash0-cli_checkout-errors
+NAME                                      ID                                    ENABLED   CONDITIONS                                RATE LIMIT  DATASET          ORIGIN                                    LABELS
+Keep checkout errors                      4b7e2d91-3c5a-4f08-9e61-2a8d7c4f1b35  true      and(ottl, error)                          100         default          dash0-cli_checkout-errors                 cluster:prod-1, shared
 Baseline                                  9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24  false     probabilistic 0.05                                    default          api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24
 ```
 
@@ -2940,6 +2943,35 @@ A delete is permanent: applying the same document again creates a new rule with 
 Deleting a rule drops the traces that only that rule kept.
 Deleting the last enabled rule of a dataset turns sampling off, and Dash0 keeps every trace again.
 In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`), `sampling-rules delete` therefore requires an explicit `--force` and otherwise refuses with an error, as `datasets delete` does.
+
+### Rule labels
+
+A spam filter, sampling rule, signal-to-metrics rule, time series aggregation, or telemetry transformation rule can carry labels in `spec.labels`:
+
+```yaml
+spec:
+  labels:
+    - cluster:prod-1
+    - shared
+```
+
+A label is a plain string, and `key:value` is only a convention.
+A rule has at most 32 labels, and each label may appear only once.
+A label has 1 to 128 letters, digits, or the characters `.`, `_`, `:`, `/`, `=`, and `-`, and it starts and ends with a letter or digit.
+Labels are case-sensitive.
+
+An edge collector with a rule selection runs only the spam filters, signal-to-metrics rules, and telemetry transformation rules whose labels match the selection, plus the rules without labels unless the selection excludes them.
+On sampling rules and time series aggregations, labels only help you organize the rules.
+
+The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`--label` lists only the rules that carry a label; repeat it to require several labels.
+The CLI applies this filter before `--limit`:
+
+```bash
+dash0 sampling-rules list --label cluster:prod-1 --label shared
+```
+
+A create, update, or apply replaces the whole rule, so a document without `spec.labels` removes the labels from the rule.
 
 ### Ephemeral dashboards (experimental)
 

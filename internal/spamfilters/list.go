@@ -15,8 +15,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type listFlags struct {
+	asset.ListFlags
+	Labels []string
+}
+
 func newListCmd() *cobra.Command {
-	var flags asset.ListFlags
+	var flags listFlags
 
 	cmd := &cobra.Command{
 		Use:     "list",
@@ -47,12 +52,16 @@ annotation is enabled.` + internal.CONFIG_HINT,
 		},
 	}
 
-	asset.RegisterListFlags(cmd, &flags)
+	asset.RegisterListFlags(cmd, &flags.ListFlags)
+	asset.RegisterRuleLabelFlag(cmd, &flags.Labels)
 	return cmd
 }
 
-func runList(ctx context.Context, flags *asset.ListFlags) error {
+func runList(ctx context.Context, flags *listFlags) error {
 	if err := output.ValidateSkipHeader(flags.SkipHeader, flags.Output); err != nil {
+		return err
+	}
+	if err := asset.ValidateRuleLabels(flags.Labels); err != nil {
 		return err
 	}
 
@@ -70,6 +79,7 @@ func runList(ctx context.Context, flags *asset.ListFlags) error {
 		})
 	}
 
+	items = asset.FilterByRuleLabels(items, flags.Labels, ruleLabels)
 	if !flags.All && flags.Limit > 0 && len(items) > flags.Limit {
 		items = items[:flags.Limit]
 	}
@@ -247,6 +257,9 @@ func printSpamFilterTable(f *output.Formatter, items []dash0api.SpamFilterObject
 			output.Column{Header: internal.HEADER_ORIGIN, Width: 20, Value: func(item interface{}) string {
 				return objectOrigin(item.(dash0api.SpamFilterObject))
 			}},
+			output.Column{Header: internal.HEADER_LABELS, Width: 30, Value: func(item interface{}) string {
+				return asset.RenderRuleLabels(ruleLabels(item.(dash0api.SpamFilterObject)))
+			}},
 		)
 	}
 
@@ -264,4 +277,15 @@ func printSpamFilterTable(f *output.Formatter, items []dash0api.SpamFilterObject
 		return f.PrintCSV(columns, data)
 	}
 	return f.PrintTable(columns, data)
+}
+
+func ruleLabels(obj dash0api.SpamFilterObject) *dash0api.RuleLabels {
+	switch v := obj.(type) {
+	case *dash0api.SpamFilter:
+		return v.Spec.Labels
+	case *dash0api.SpamFilterV1Alpha2:
+		return v.Spec.Labels
+	default:
+		return nil
+	}
 }

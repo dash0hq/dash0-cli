@@ -251,3 +251,16 @@ func TestErrorsAndDelete(t *testing.T) {
 		assert.Empty(t, server.Requests())
 	})
 }
+
+func TestList_LabelFilterAppliesBeforeTheLimit(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	unlabeled, labeled := fixtureRule(t), fixtureRule(t)
+	labeled.Spec.Labels = &dash0api.RuleLabels{"cluster:prod-1", "shared"}
+	server.On(http.MethodGet, apiPath, testutil.MockResponse{StatusCode: http.StatusOK, Body: dash0api.TelemetryTransformationRuleListResponse{TelemetryTransformationRules: []dash0api.TelemetryTransformationRuleDefinition{*unlabeled, *labeled}}, Validator: requireRequest})
+
+	out, err := execute(t, server, "list", "-o", "csv", "--skip-header", "--limit", "1", "--label", "shared")
+
+	require.NoError(t, err)
+	assert.Contains(t, out, `"cluster:prod-1, shared"`)
+}

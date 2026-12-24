@@ -6,7 +6,7 @@
 
 | Asset type | Command | Notes |
 |------------|---------|-------|
-| Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one |
+| Time series aggregations | `dash0 time-series-aggregations <subcommand>` (alias `tsa`) | Dataset-scoped. Every endpoint requires the organization admin role. `dash0.com/id` is read first, then `dash0.com/origin`; without an origin, the CLI infers one. The `wide` and `csv` list formats add [`LABELS`](#rule-labels) |
 
 The `list`, `get`, `create`, `update`, and `delete` subcommands and `--dry-run` work as described in "How asset commands work" in `dash0 skill show`. The output formats differ between commands, so check `--help` for the ones a subcommand accepts.
 
@@ -17,6 +17,35 @@ The `list`, `get`, `create`, `update`, and `delete` subcommands and `--dry-run` 
 | Kind | Identifier field | Notes |
 |------|------------------|-------|
 | `Dash0TimeSeriesAggregation` | `metadata.labels["dash0.com/id"]`, then `metadata.labels["dash0.com/origin"]` | Follows the routing rule (see "Asset identifiers and idempotent upsert" in `dash0 skill show`). The body never carries the origin, because the API reads it from the URL path. Origins are unique per **organization** while each aggregation belongs to exactly one dataset, so you cannot apply one document with an explicit origin to two datasets. See `apply` in `dash0 skill show apply` |
+
+### Rule labels
+
+A spam filter, sampling rule, signal-to-metrics rule, time series aggregation, or telemetry transformation rule can carry labels in `spec.labels`:
+
+```yaml
+spec:
+  labels:
+    - cluster:prod-1
+    - shared
+```
+
+A label is a plain string, and `key:value` is only a convention.
+A rule has at most 32 labels, and each label may appear only once.
+A label has 1 to 128 letters, digits, or the characters `.`, `_`, `:`, `/`, `=`, and `-`, and it starts and ends with a letter or digit.
+Labels are case-sensitive.
+
+An edge collector with a rule selection runs only the spam filters, signal-to-metrics rules, and telemetry transformation rules whose labels match the selection, plus the rules without labels unless the selection excludes them.
+On sampling rules and time series aggregations, labels only help you organize the rules.
+
+The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`--label` lists only the rules that carry a label; repeat it to require several labels.
+The CLI applies this filter before `--limit`:
+
+```bash
+dash0 sampling-rules list --label cluster:prod-1 --label shared
+```
+
+A create, update, or apply replaces the whole rule, so a document without `spec.labels` removes the labels from the rule.
 
 Time series aggregation (dataset-scoped, requires the organization admin role):
 

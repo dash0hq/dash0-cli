@@ -196,7 +196,7 @@ var topics = []topicSpec{
 		name:            "sampling-rules",
 		quickRefRows:    []string{"Sampling rules"},
 		identifierRows:  []string{"Dash0Sampling"},
-		sections:        []string{"sampling rules"},
+		sections:        []string{"sampling rules", "rule labels"},
 		assetYAMLLabels: []string{"Sampling rule ("},
 		extraNote:       routedKeyNote("rule"),
 	},
@@ -204,7 +204,7 @@ var topics = []topicSpec{
 		name:            "signal-to-metrics-rules",
 		quickRefRows:    []string{"Signal-to-metrics rules"},
 		identifierRows:  []string{"Dash0SignalToMetrics"},
-		sections:        []string{"signal-to-metrics rules"},
+		sections:        []string{"signal-to-metrics rules", "rule labels"},
 		assetYAMLLabels: []string{"Signal-to-metrics rule ("},
 		extraNote: "The command is also available under the shorter alias `s2m`, so `dash0 s2m list` and " +
 			"`dash0 signal-to-metrics-rules list` are the same command.\n\n" +
@@ -231,7 +231,7 @@ var topics = []topicSpec{
 		name:            "spam-filters",
 		quickRefRows:    []string{"Spam filters"},
 		identifierRows:  []string{"Dash0SpamFilter (v1alpha1 and v1alpha2)"},
-		sections:        []string{"spam filters"},
+		sections:        []string{"spam filters", "rule labels"},
 		assetYAMLLabels: []string{"Spam filter (v1alpha1", "Spam filter (v1alpha2"},
 		extraNote: "The `apiVersion` field on the document selects the schema (`v1alpha1` or `v1alpha2`); a " +
 			"missing value defaults to `v1alpha1`.",
@@ -258,7 +258,7 @@ var topics = []topicSpec{
 		name:            "telemetry-transformation-rules",
 		quickRefRows:    []string{"Telemetry transformation rules"},
 		identifierRows:  []string{"Dash0TelemetryTransformationRule"},
-		sections:        []string{"telemetry-transformation-rules"},
+		sections:        []string{"telemetry-transformation-rules", "rule labels"},
 		assetYAMLLabels: []string{"Telemetry transformation rule ("},
 		extraNote:       "For multi-document apply, origin-first reconciliation, `--dry-run`, and `--since` deletion, read `dash0 skill show apply`.",
 	},
@@ -266,6 +266,7 @@ var topics = []topicSpec{
 		name:            "time-series-aggregations",
 		quickRefRows:    []string{"Time series aggregations"},
 		identifierRows:  []string{"Dash0TimeSeriesAggregation"},
+		sections:        []string{"rule labels"},
 		assetYAMLLabels: []string{"Time series aggregation ("},
 		extraNote: "The command is also available under the shorter alias `tsa`, so `dash0 tsa list` and " +
 			"`dash0 time-series-aggregations list` are the same command.\n\n" +

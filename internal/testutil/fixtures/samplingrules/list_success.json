@@ -36,7 +36,11 @@
         },
         "rateLimit": {
           "rate": 100
-        }
+        },
+        "labels": [
+          "cluster:prod-1",
+          "shared"
+        ]
       }
     },
     {

@@ -198,8 +198,8 @@ func TestListSignalToMetricsRules_CSVFormat(t *testing.T) {
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 3)
-	assert.Equal(t, "name,id,signal,metric,enabled,dataset,origin", lines[0])
-	assert.Equal(t, "Checkout error logs,"+testID+",logs,checkout.error_logs,true,default,"+testOrigin, lines[1])
+	assert.Equal(t, "name,id,signal,metric,enabled,dataset,origin,labels", lines[0])
+	assert.Equal(t, "Checkout error logs,"+testID+",logs,checkout.error_logs,true,default,"+testOrigin+`,"cluster:prod-1, shared"`, lines[1])
 }
 
 func TestListSignalToMetricsRules_JSONFormat(t *testing.T) {
@@ -827,4 +827,17 @@ func TestSignalToMetricsRules_LongNameWorks(t *testing.T) {
 	_, err := execute(t, "signal-to-metrics-rules", "list", "--api-url", server.URL, "--auth-token", testAuthToken)
 
 	require.NoError(t, err)
+}
+
+func TestListSignalToMetricsRules_LabelFilterAppliesBeforeTheLimit(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, apiPath, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: fixtureListSuccess, Validator: testutil.RequireHeaders})
+
+	out, err := execute(t, "s2m", "list", "--label", "cluster:prod-1", "--label", "shared", "--limit", "1", "--api-url", server.URL, "--auth-token", testAuthToken, "-o", "csv", "--skip-header")
+
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], "Checkout error logs")
 }

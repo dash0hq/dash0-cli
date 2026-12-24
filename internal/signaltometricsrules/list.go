@@ -19,6 +19,7 @@ type listFlags struct {
 	OriginPrefix string
 	Name         string
 	Signal       string
+	Labels       []string
 	Enabled      bool
 	// EnabledSet records whether --enabled was passed at all, since the flag
 	// filters in both directions and its absence means "do not filter".
@@ -68,6 +69,7 @@ case-insensitive substring, and the rule ID exactly.` + internal.CONFIG_HINT,
 	cmd.Flags().StringVar(&flags.Name, "name", "", "Only list rules whose display name or metric name contains this text, or whose ID equals it")
 	cmd.Flags().StringVar(&flags.Signal, "signal", "", "Only list rules for this signal: logs or spans")
 	cmd.Flags().BoolVar(&flags.Enabled, "enabled", false, "Only list rules that are enabled (--enabled) or disabled (--enabled=false)")
+	asset.RegisterRuleLabelFlag(cmd, &flags.Labels)
 	return cmd
 }
 
@@ -99,6 +101,9 @@ func runList(ctx context.Context, flags *listFlags) error {
 	if err := output.ValidateSkipHeader(flags.SkipHeader, flags.Output); err != nil {
 		return err
 	}
+	if err := asset.ValidateRuleLabels(flags.Labels); err != nil {
+		return err
+	}
 
 	format, err := output.ParseFormat(flags.Output)
 	if err != nil {
@@ -120,6 +125,7 @@ func runList(ctx context.Context, flags *listFlags) error {
 		return client.HandleAPIError(err, client.ErrorContext{AssetType: assetType})
 	}
 
+	items = asset.FilterByRuleLabels(items, flags.Labels, ruleLabels)
 	if !flags.All && flags.Limit > 0 && len(items) > flags.Limit {
 		items = items[:flags.Limit]
 	}
@@ -175,6 +181,9 @@ func printTable(f *output.Formatter, items []*dash0api.SignalToMetricsDefinition
 			output.Column{Header: internal.HEADER_ORIGIN, Width: 30, Value: func(item interface{}) string {
 				return origin(item.(*dash0api.SignalToMetricsDefinition))
 			}},
+			output.Column{Header: internal.HEADER_LABELS, Width: 30, Value: func(item interface{}) string {
+				return asset.RenderRuleLabels(ruleLabels(item.(*dash0api.SignalToMetricsDefinition)))
+			}},
 		)
 	}
 
@@ -188,4 +197,8 @@ func printTable(f *output.Formatter, items []*dash0api.SignalToMetricsDefinition
 		return f.PrintCSV(columns, data)
 	}
 	return f.PrintTable(columns, data)
+}
+
+func ruleLabels(rule *dash0api.SignalToMetricsDefinition) *dash0api.RuleLabels {
+	return rule.Spec.Labels
 }
