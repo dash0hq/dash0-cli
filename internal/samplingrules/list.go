@@ -129,13 +129,15 @@ func printTable(f *output.Formatter, items []*dash0api.SamplingDefinition, forma
 			output.Column{Header: internal.HEADER_DATASET, Width: 15, Value: func(item interface{}) string {
 				return dash0api.GetSamplingRuleDataset(item.(*dash0api.SamplingDefinition))
 			}},
-			output.Column{Header: internal.HEADER_ORIGIN, Width: 40, Value: func(item interface{}) string {
-				return item.(*dash0api.SamplingDefinition).GetOrigin()
-			}},
-			output.Column{Header: internal.HEADER_LABELS, Width: 30, Value: func(item interface{}) string {
-				return asset.RenderRuleLabels(ruleLabels(item.(*dash0api.SamplingDefinition)))
-			}},
 		)
+		columns = append(columns, asset.OriginAndLabelsColumns(format,
+			func(item interface{}) string {
+				return item.(*dash0api.SamplingDefinition).GetOrigin()
+			},
+			func(item interface{}) *dash0api.RuleLabels {
+				return ruleLabels(item.(*dash0api.SamplingDefinition))
+			},
+		)...)
 	}
 
 	if len(items) == 0 {

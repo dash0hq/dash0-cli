@@ -178,13 +178,15 @@ func printTable(f *output.Formatter, items []*dash0api.SignalToMetricsDefinition
 			output.Column{Header: internal.HEADER_DATASET, Width: 15, Value: func(item interface{}) string {
 				return dash0api.GetSignalToMetricsDataset(item.(*dash0api.SignalToMetricsDefinition))
 			}},
-			output.Column{Header: internal.HEADER_ORIGIN, Width: 30, Value: func(item interface{}) string {
-				return origin(item.(*dash0api.SignalToMetricsDefinition))
-			}},
-			output.Column{Header: internal.HEADER_LABELS, Width: 30, Value: func(item interface{}) string {
-				return asset.RenderRuleLabels(ruleLabels(item.(*dash0api.SignalToMetricsDefinition)))
-			}},
 		)
+		columns = append(columns, asset.OriginAndLabelsColumns(format,
+			func(item interface{}) string {
+				return origin(item.(*dash0api.SignalToMetricsDefinition))
+			},
+			func(item interface{}) *dash0api.RuleLabels {
+				return ruleLabels(item.(*dash0api.SignalToMetricsDefinition))
+			},
+		)...)
 	}
 
 	if len(items) == 0 {

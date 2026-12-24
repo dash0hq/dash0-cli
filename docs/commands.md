@@ -2923,9 +2923,9 @@ The `wide` and `csv` formats add `RATE LIMIT`, `DATASET`, `ORIGIN`, and [`LABELS
 
 ```bash
 $ dash0 sampling-rules list -o wide
-NAME                                      ID                                    ENABLED   CONDITIONS                                RATE LIMIT  DATASET          ORIGIN                                    LABELS
-Keep checkout errors                      4b7e2d91-3c5a-4f08-9e61-2a8d7c4f1b35  true      and(ottl, error)                          100         default          dash0-cli_checkout-errors                 cluster:prod-1, shared
-Baseline                                  9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24  false     probabilistic 0.05                                    default          api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24
+NAME                                      ID                                    ENABLED   CONDITIONS                                RATE LIMIT  DATASET          LABELS                          ORIGIN
+Keep checkout errors                      4b7e2d91-3c5a-4f08-9e61-2a8d7c4f1b35  true      and(ottl, error)                          100         default          cluster:prod-1, shared          dash0-cli_checkout-errors
+Baseline                                  9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24  false     probabilistic 0.05                                    default                                          api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24
 ```
 
 The CLI checks each rule before any API call, also with `--dry-run`:
@@ -2964,6 +2964,7 @@ An edge collector with a rule selection runs only the spam filters, signal-to-me
 On sampling rules and time series aggregations, labels only help you organize the rules.
 
 The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`csv` always shows every label, while `wide` cuts a long list of labels to the width of the column.
 `--label` lists only the rules that carry a label; repeat it to require several labels.
 The CLI applies this filter before `--limit`:
 

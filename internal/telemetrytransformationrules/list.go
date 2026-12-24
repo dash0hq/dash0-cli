@@ -95,13 +95,15 @@ func runList(ctx context.Context, flags *listFlags) error {
 			output.Column{Header: internal.HEADER_DATASET, Width: 15, Value: func(item interface{}) string {
 				return dash0api.GetTelemetryTransformationRuleDataset(item.(*dash0api.TelemetryTransformationRuleDefinition))
 			}},
-			output.Column{Header: internal.HEADER_ORIGIN, Width: 30, Value: func(item interface{}) string {
-				return asset.GetTelemetryTransformationRuleOrigin(item.(*dash0api.TelemetryTransformationRuleDefinition))
-			}},
-			output.Column{Header: internal.HEADER_LABELS, Width: 30, Value: func(item interface{}) string {
-				return asset.RenderRuleLabels(ruleLabels(item.(*dash0api.TelemetryTransformationRuleDefinition)))
-			}},
 		)
+		columns = append(columns, asset.OriginAndLabelsColumns(format,
+			func(item interface{}) string {
+				return asset.GetTelemetryTransformationRuleOrigin(item.(*dash0api.TelemetryTransformationRuleDefinition))
+			},
+			func(item interface{}) *dash0api.RuleLabels {
+				return ruleLabels(item.(*dash0api.TelemetryTransformationRuleDefinition))
+			},
+		)...)
 	}
 	if format == output.FormatCSV {
 		return formatter.PrintCSV(columns, data)

@@ -98,6 +98,7 @@ An edge collector with a rule selection runs only the spam filters, signal-to-me
 On sampling rules and time series aggregations, labels only help you organize the rules.
 
 The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`csv` always shows every label, while `wide` cuts a long list of labels to the width of the column.
 `--label` lists only the rules that carry a label; repeat it to require several labels.
 The CLI applies this filter before `--limit`:
 

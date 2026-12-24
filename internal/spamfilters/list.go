@@ -254,13 +254,15 @@ func printSpamFilterTable(f *output.Formatter, items []dash0api.SpamFilterObject
 			output.Column{Header: internal.HEADER_DATASET, Width: 15, Value: func(item interface{}) string {
 				return objectDataset(item.(dash0api.SpamFilterObject))
 			}},
-			output.Column{Header: internal.HEADER_ORIGIN, Width: 20, Value: func(item interface{}) string {
-				return objectOrigin(item.(dash0api.SpamFilterObject))
-			}},
-			output.Column{Header: internal.HEADER_LABELS, Width: 30, Value: func(item interface{}) string {
-				return asset.RenderRuleLabels(ruleLabels(item.(dash0api.SpamFilterObject)))
-			}},
 		)
+		columns = append(columns, asset.OriginAndLabelsColumns(format,
+			func(item interface{}) string {
+				return objectOrigin(item.(dash0api.SpamFilterObject))
+			},
+			func(item interface{}) *dash0api.RuleLabels {
+				return ruleLabels(item.(dash0api.SpamFilterObject))
+			},
+		)...)
 	}
 
 	if len(items) == 0 {
