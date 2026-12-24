@@ -554,8 +554,8 @@ func TestListSpamFilters_CSVFormatShowsEnabled(t *testing.T) {
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 4)
-	assert.Equal(t, "name,id,context,enabled,apiversion,filters,dataset,origin", lines[0])
-	assert.Equal(t, "Drop debug logs,00000000-0000-0000-0000-0000000000a2,log,false,v1alpha2,otel.log.severity.range is DEBUG,default,dash0-cli_drop-debug-logs", lines[3])
+	assert.Equal(t, "name,id,context,enabled,apiversion,filters,dataset,origin,labels", lines[0])
+	assert.Equal(t, `Drop debug logs,00000000-0000-0000-0000-0000000000a2,log,false,v1alpha2,otel.log.severity.range is DEBUG,default,dash0-cli_drop-debug-logs,"cluster:prod-1, shared"`, lines[3])
 }
 
 func TestGetSpamFilter_DefaultFormatShowsDisabled(t *testing.T) {
@@ -692,4 +692,17 @@ func lastField(line string) string {
 		return ""
 	}
 	return fields[len(fields)-1]
+}
+
+func TestListSpamFilters_LabelFilterAppliesBeforeTheLimit(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, apiPathSpamFilters, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: fixtureListSuccess, Validator: testutil.RequireHeaders})
+
+	out, err := execute(t, "spam-filters", "list", "--label", "cluster:prod-1", "--label", "shared", "--limit", "1", "--api-url", server.URL, "--auth-token", testAuthToken, "-o", "csv", "--skip-header")
+
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], "Drop debug logs")
 }

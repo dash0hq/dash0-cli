@@ -27,7 +27,7 @@ The `apiVersion` of a document selects the schema: `v1alpha1` has a list of sign
 
 `list` and `get` return each filter in the apiVersion it is stored in, so a `v1alpha2` filter keeps its `spec.context`.
 The `table` format shows `NAME`, `ID`, `CONTEXT`, and `ENABLED`.
-The `wide` and `csv` formats add `APIVERSION`, `FILTERS`, `DATASET`, and `ORIGIN`.
+The `wide` and `csv` formats add `APIVERSION`, `FILTERS`, `DATASET`, `ORIGIN`, and [`LABELS`](#rule-labels).
 
 ```bash
 $ dash0 spam-filters list
@@ -75,6 +75,36 @@ Context: log
 Enabled: false
 Filters: otel.log.severity.range is DEBUG
 ```
+
+### Rule labels
+
+A spam filter, sampling rule, signal-to-metrics rule, time series aggregation, or telemetry transformation rule can carry labels in `spec.labels`:
+
+```yaml
+spec:
+  labels:
+    - cluster:prod-1
+    - shared
+```
+
+A label is a plain string, and `key:value` is only a convention.
+A rule has at most 32 labels, and each label may appear only once.
+A label has 1 to 128 letters, digits, or the characters `.`, `_`, `:`, `/`, `=`, and `-`, and it starts and ends with a letter or digit.
+Labels are case-sensitive.
+
+An edge collector with a rule selection runs only the spam filters, signal-to-metrics rules, and telemetry transformation rules whose labels match the selection, plus the rules without labels unless the selection excludes them.
+On sampling rules and time series aggregations, labels only help you organize the rules.
+
+The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`csv` always shows every label, while `wide` cuts a long list of labels to the width of the column.
+`--label` lists only the rules that carry a label; repeat it to require several labels.
+The CLI applies this filter before `--limit`:
+
+```bash
+dash0 sampling-rules list --label cluster:prod-1 --label shared
+```
+
+A create, update, or apply replaces the whole rule, so a document without `spec.labels` removes the labels from the rule.
 
 Spam filter (v1alpha1 — `spec.contexts` is an array of signal types):
 

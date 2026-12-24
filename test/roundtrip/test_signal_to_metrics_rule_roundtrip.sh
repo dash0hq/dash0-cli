@@ -107,6 +107,13 @@ if [ "$ENABLED_COUNT" != "0" ]; then
   exit 1
 fi
 
+echo "--- The rule keeps its labels and --label finds it ---"
+LABELED=$("$DASH0" s2m list --all --label roundtrip:dash0-cli --label shared -o json | jq -c --arg v "$ORIGIN" '[.[] | select(.metadata.labels["dash0.com/origin"] == $v) | .spec.labels]')
+if [ "$LABELED" != '[["roundtrip:dash0-cli","shared"]]' ]; then
+  echo "FAIL: expected the labeled rule once with both labels, got: $LABELED"
+  exit 1
+fi
+
 echo "--- Step 7: Update changes the interval and shows a diff ---"
 CHANGED_FILE="${TMPDIR}/rule-changed.yaml"
 yq '.spec.output.interval = "1m"' "$YAML_FILE" > "$CHANGED_FILE"

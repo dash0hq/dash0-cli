@@ -49,6 +49,13 @@ fi
 echo "Created spam filter ID: $ID"
 
 # Step 3: Get by ID
+echo "--- The rule keeps its labels and --label finds it ---"
+LABELED=$("$DASH0" spam-filters list --all --label roundtrip:dash0-cli --label shared -o json | jq -c --arg v "$ID" '[.[] | select(.metadata.labels["dash0.com/id"] == $v) | .spec.labels]')
+if [ "$LABELED" != '[["roundtrip:dash0-cli","shared"]]' ]; then
+  echo "FAIL: expected the labeled rule once with both labels, got: $LABELED"
+  exit 1
+fi
+
 echo "--- Step 3: Get spam filter by ID ---"
 if ! "$DASH0" spam-filters get "$ID"; then
   echo "FAIL: spam-filters get failed"

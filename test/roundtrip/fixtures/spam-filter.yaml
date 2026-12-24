@@ -5,6 +5,9 @@ metadata:
   annotations:
     dash0.com/enabled: "true"
 spec:
+  labels:
+    - roundtrip:dash0-cli
+    - shared
   contexts:
     - log
   filter:

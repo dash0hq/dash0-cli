@@ -4,6 +4,9 @@ metadata:
   labels:
     dash0.com/origin: roundtrip-http-server-request-duration
 spec:
+  labels:
+    - roundtrip:dash0-cli
+    - shared
   enabled: true
   display:
     name: Roundtrip HTTP server request duration
