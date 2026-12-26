@@ -877,6 +877,36 @@ func TestUnifiedDiff_CheckRule_StoredIDIsNotARemoval(t *testing.T) {
 	assert.Empty(t, text)
 }
 
+// GetCheckRule omits id from the response while `check-rules get` backfills it
+// via SetCheckRuleIDIfAbsent. Diffing an unedited export against the stored
+// rule must report no changes instead of a spurious `+id`.
+func TestUnifiedDiff_CheckRule_ExportedIDIsNotAnAddition(t *testing.T) {
+	var stored dash0api.PrometheusAlertRule
+	require.NoError(t, json.Unmarshal([]byte(storedCheckRuleJSON), &stored))
+	id := "9f747b27-5fdc-46a0-95e5-b78575ff5c0c"
+	local := &dash0api.PrometheusAlertRule{
+		Id:         &id,
+		Name:       "rule",
+		Expression: "up == 0",
+	}
+
+	text, err := UnifiedDiff("Check rule", &stored, local)
+	require.NoError(t, err)
+	assert.Empty(t, text)
+
+	// A real change on the same exported rule must still be reported without `+id`.
+	localChanged := &dash0api.PrometheusAlertRule{
+		Id:         &id,
+		Name:       "rule",
+		Expression: "up == 1",
+	}
+	text, err = UnifiedDiff("Check rule", &stored, localChanged)
+	require.NoError(t, err)
+	assert.Contains(t, text, "-expression: up == 0")
+	assert.Contains(t, text, "+expression: up == 1")
+	assert.NotContains(t, text, "id:")
+}
+
 func TestUnifiedDiff_CheckRule_ShowsOnlyTheRealChange(t *testing.T) {
 	var stored dash0api.PrometheusAlertRule
 	require.NoError(t, json.Unmarshal([]byte(storedCheckRuleJSON), &stored))
