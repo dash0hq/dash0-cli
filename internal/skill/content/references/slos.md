@@ -29,10 +29,12 @@ The domain-qualified form is a deliberate Dash0 drift from upstream: a Kubernete
 
 **Only a subset of the specification is supported.**
 A document must declare exactly one objective, an inline indicator, and a single rolling `4w`/`28d` time window.
-The indicator and the budgeting method go together in one of two ways:
+The indicator is a `ratioMetric` or a `thresholdMetric`, and each works with both budgeting methods:
 
-- An inline `ratioMetric` with `budgetingMethod: Occurrences` counts good events against all events.
-- An inline `thresholdMetric` with `budgetingMethod: Timeslices` judges each minute as good or bad, as described below.
+- A `ratioMetric` with `budgetingMethod: Occurrences` counts good events against all events.
+- A `ratioMetric` with `budgetingMethod: Timeslices` judges each minute by its share of good events, as described below.
+- A `thresholdMetric` with `budgetingMethod: Timeslices` judges each minute against a limit, as described below.
+- A `thresholdMetric` with `budgetingMethod: Occurrences` is evaluated in the same way, and counts each minute as one check.
 
 When `timeWindow` is omitted a rolling 28d window is used, and the evaluation window is currently fixed at 28d regardless of the value provided.
 That default is not materialized on read: an SLO created without `timeWindow` returns `timeWindow: null` rather than an explicit 28d window, so a stored document cannot be used to tell "defaulted to 28d" apart from "unset".
@@ -41,14 +43,16 @@ These fields are rejected with a 400:
 
 | Rejected | Use instead |
 |----------|-------------|
-| a `thresholdMetric` with `Occurrences` budgeting, or a `ratioMetric` with `Timeslices` budgeting | a `ratioMetric` with `Occurrences`, or a `thresholdMetric` with `Timeslices` |
 | `RatioTimeslices` budgeting | `budgetingMethod: Occurrences` or `budgetingMethod: Timeslices` |
 | `spec.indicatorRef` | an inline `spec.indicator` |
 | `metricSource.metricSourceRef` | an inline `metricSource.spec.query` |
 | more than one objective, or composite objectives (`compositeWeight`, per-objective `indicator`/`indicatorRef`) | one objective that uses the SLO's top-level indicator |
-| `op`, `value`, `timeSliceTarget`, or `timeSliceWindow` on an `Occurrences` SLO | `target` or `targetPercent` only |
-| a `Timeslices` objective without `op` or `value`, with an `op` other than `lt`, `lte`, `gt`, or `gte`, or with a `value` that is not a finite number | `op` set to `lt`, `lte`, `gt`, or `gte`, and a finite `value` |
-| a `timeSliceWindow` other than `1m`, or a `timeSliceTarget` other than `1` | leave both out, because `1m` and `1` are the defaults |
+| `op` or `value` with a `ratioMetric` | `target` or `targetPercent`, and `timeSliceTarget` with `Timeslices` budgeting |
+| `timeSliceTarget` or `timeSliceWindow` on an `Occurrences` SLO | leave both out |
+| a `thresholdMetric` without `op` or `value`, with an `op` other than `lt`, `lte`, `gt`, or `gte`, or with a `value` that is not a finite number | `op` set to `lt`, `lte`, `gt`, or `gte`, and a finite `value` |
+| a `ratioMetric` with `Timeslices` budgeting and no `timeSliceTarget`, or one that is not greater than 0 and at most 1 | a `timeSliceTarget` such as `0.95` |
+| a `thresholdMetric` with a `timeSliceTarget` other than `1` | leave it out, because `1` is the default |
+| a `timeSliceWindow` other than `1m` | leave it out, because `1m` is the default |
 | calendar-aligned windows (`timeWindow[].calendar`, `isRolling: false`, or a duration other than `4w`/`28d`) | `duration: 28d` with `isRolling: true` |
 
 **`spec.alertPolicies` is the one exception.**
@@ -73,8 +77,9 @@ The objective sets the limit with these fields:
 - `op` is `lt`, `lte`, `gt`, or `gte`, and is required.
 - `value` is the limit, in the unit the query returns, and is required.
   For a latency in seconds, `0.5` means 500 ms.
-- `timeSliceWindow` and `timeSliceTarget` are optional, and must be `1m` and `1` when set.
+- `timeSliceWindow` and `timeSliceTarget` are optional with `Timeslices` budgeting, and must be `1m` and `1` when set.
   Each time slice is one minute, and the value of the whole minute must be within the limit.
+  Leave both out with `Occurrences` budgeting.
 
 Dash0 evaluates the query once a minute, so the query must:
 
@@ -85,6 +90,15 @@ Dash0 evaluates the query once a minute, so the query must:
 In a subquery, functions such as `rate` and `increase` need at least two samples, so use a step of at most half the range, such as `[1m:30s]`.
 A query that breaks one of these rules is rejected with a 400 that names the rule.
 See the SLO YAML example with a threshold SLI for a complete document.
+
+**A `ratioMetric` with `Timeslices` budgeting judges each minute by its share of good events.**
+A minute is good when its share of good events is at least the objective's `timeSliceTarget`, and `target` or `targetPercent` sets the share of good minutes the SLO promises.
+`timeSliceTarget` is required, and must be greater than 0 and at most 1.
+`timeSliceWindow` is optional, and must be `1m` when set.
+A minute without events is neither good nor bad, and is not counted.
+
+With `counter: true`, the queries are plain vector selectors, as with `Occurrences`.
+With `counter: false`, and always with `raw`, each query follows the rules of a `thresholdMetric` query, so it reads ranges of at most `1m`.
 
 **`spec.service` packs the service namespace and name into one string.**
 The API splits on the first `/`, so `payments/eu` links the SLO to the service named `eu` in the namespace `payments`, and a value with no slash is just a service name.
@@ -124,7 +138,8 @@ Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inlin
 So one document body can be applied through the CLI, the Terraform provider, or `kubectl apply`.
 
 Operator [0.156.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.156.0) added the CRD, which accepts only a `ratioMetric` SLO with `Occurrences` budgeting.
-From operator [0.166.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.166.0), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting, so `kubectl apply` works for both kinds of SLO.
+From operator [0.166.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.166.0), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting.
+From operator [0.167.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.167.0), the CRD accepts both indicators with both budgeting methods.
 
 SLO (Dash0's OpenSLO v1 dialect — see the "SLO documents and OpenSLO v1 compatibility" section below for how it differs from upstream OpenSLO v1).
 SLO IDs are server-assigned, so `dash0.com/origin` is the label to pin in version control:
