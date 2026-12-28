@@ -2618,7 +2618,27 @@ Do not rely on it, and use check rules for alerting instead.
 Only `metricSource.type: Prometheus` is supported; other types are rejected with a 400.
 For a `ratioMetric` with `counter: true`, the default, each `metricSource.spec.query` must be a plain vector selector with label matchers only.
 It has no function calls and no aggregations, so no `rate()` and no `sum()`, because Dash0 applies the counter and windowing math itself.
+With `counter: false`, each query can be any PromQL expression that returns an instant vector, and Dash0 only sums the series it returns.
+With `Occurrences` budgeting, that expression returns the event count of a 5-minute window, such as `histogram_count(increase(...[5m]))`.
 A `thresholdMetric` query is a full PromQL expression that returns one value per minute, with the rules below.
+
+**A `ratioMetric` takes `good` and `total`, `bad` and `total`, or a single `raw` query.**
+Use `raw` when one query already returns a ratio between `0` and `1`.
+The query can be any PromQL expression that returns an instant vector.
+Make sure it returns exactly one series, because the API does not check this, and the sum of several ratios can exceed `1`.
+`rawType` says what the ratio means, which is `success` for the share of good events or `failure` for the share of bad events.
+Without `rawType`, Dash0 reads the value as a success ratio.
+The `counter` field has no effect on `raw`:
+
+```yaml
+ratioMetric:
+  rawType: success
+  raw:
+    metricSource:
+      type: Prometheus
+      spec:
+        query: 'sum(increase({otel_metric_name="dash0.spans",service_name="checkout",otel_span_kind="SERVER",otel_span_status_code!="ERROR"}[5m])) / sum(increase({otel_metric_name="dash0.spans",service_name="checkout",otel_span_kind="SERVER"}[5m]))'
+```
 
 **A `thresholdMetric` judges each minute against a limit.**
 Its query returns a value for each minute, such as the p99 latency or the percentage of failed requests.
