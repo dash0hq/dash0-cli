@@ -2584,10 +2584,12 @@ The domain-qualified form is a deliberate Dash0 drift from upstream: a Kubernete
 
 **Only a subset of the specification is supported.**
 A document must declare exactly one objective, an inline indicator, and a single rolling `4w`/`28d` time window.
-The indicator and the budgeting method go together in one of two ways:
+The indicator is a `ratioMetric` or a `thresholdMetric`, and each works with both budgeting methods:
 
-- An inline `ratioMetric` with `budgetingMethod: Occurrences` counts good events against all events.
-- An inline `thresholdMetric` with `budgetingMethod: Timeslices` judges each minute as good or bad, as described below.
+- A `ratioMetric` with `budgetingMethod: Occurrences` counts good events against all events.
+- A `ratioMetric` with `budgetingMethod: Timeslices` judges each minute by its share of good events, as described below.
+- A `thresholdMetric` with `budgetingMethod: Timeslices` judges each minute against a limit, as described below.
+- A `thresholdMetric` with `budgetingMethod: Occurrences` is evaluated in the same way, and counts each minute as one check.
 
 When `timeWindow` is omitted a rolling 28d window is used, and the evaluation window is currently fixed at 28d regardless of the value provided.
 That default is not materialized on read: an SLO created without `timeWindow` returns `timeWindow: null` rather than an explicit 28d window, so a stored document cannot be used to tell "defaulted to 28d" apart from "unset".
@@ -2596,14 +2598,16 @@ These fields are rejected with a 400:
 
 | Rejected | Use instead |
 |----------|-------------|
-| a `thresholdMetric` with `Occurrences` budgeting, or a `ratioMetric` with `Timeslices` budgeting | a `ratioMetric` with `Occurrences`, or a `thresholdMetric` with `Timeslices` |
 | `RatioTimeslices` budgeting | `budgetingMethod: Occurrences` or `budgetingMethod: Timeslices` |
 | `spec.indicatorRef` | an inline `spec.indicator` |
 | `metricSource.metricSourceRef` | an inline `metricSource.spec.query` |
 | more than one objective, or composite objectives (`compositeWeight`, per-objective `indicator`/`indicatorRef`) | one objective that uses the SLO's top-level indicator |
-| `op`, `value`, `timeSliceTarget`, or `timeSliceWindow` on an `Occurrences` SLO | `target` or `targetPercent` only |
-| a `Timeslices` objective without `op` or `value`, with an `op` other than `lt`, `lte`, `gt`, or `gte`, or with a `value` that is not a finite number | `op` set to `lt`, `lte`, `gt`, or `gte`, and a finite `value` |
-| a `timeSliceWindow` other than `1m`, or a `timeSliceTarget` other than `1` | leave both out, because `1m` and `1` are the defaults |
+| `op` or `value` with a `ratioMetric` | `target` or `targetPercent`, and `timeSliceTarget` with `Timeslices` budgeting |
+| `timeSliceTarget` or `timeSliceWindow` on an `Occurrences` SLO | leave both out |
+| a `thresholdMetric` without `op` or `value`, with an `op` other than `lt`, `lte`, `gt`, or `gte`, or with a `value` that is not a finite number | `op` set to `lt`, `lte`, `gt`, or `gte`, and a finite `value` |
+| a `ratioMetric` with `Timeslices` budgeting and no `timeSliceTarget`, or one that is not greater than 0 and at most 1 | a `timeSliceTarget` such as `0.95` |
+| a `thresholdMetric` with a `timeSliceTarget` other than `1` | leave it out, because `1` is the default |
+| a `timeSliceWindow` other than `1m` | leave it out, because `1m` is the default |
 | calendar-aligned windows (`timeWindow[].calendar`, `isRolling: false`, or a duration other than `4w`/`28d`) | `duration: 28d` with `isRolling: true` |
 
 **`spec.alertPolicies` is the one exception.**
@@ -2614,7 +2618,29 @@ Do not rely on it, and use check rules for alerting instead.
 Only `metricSource.type: Prometheus` is supported; other types are rejected with a 400.
 For a `ratioMetric` with `counter: true`, the default, each `metricSource.spec.query` must be a plain vector selector with label matchers only.
 It has no function calls and no aggregations, so no `rate()` and no `sum()`, because Dash0 applies the counter and windowing math itself.
+With `counter: false`, each query can be any PromQL expression that returns an instant vector, and Dash0 only sums the series it returns.
+With `Occurrences` budgeting, that expression returns the event count of a 5-minute window, such as `histogram_count(increase(...[5m]))`.
+With `Timeslices` budgeting, it can read ranges of at most `1m`, such as `histogram_count(increase(...[1m]))`.
 A `thresholdMetric` query is a full PromQL expression that returns one value per minute, with the rules below.
+
+**A `ratioMetric` takes `good` and `total`, `bad` and `total`, or a single `raw` query.**
+Use `raw` when one query already returns a ratio between `0` and `1`.
+The query can be any PromQL expression that returns an instant vector.
+Make sure it returns exactly one series, because the API does not check this, and the sum of several ratios can exceed `1`.
+`rawType` says what the ratio means, which is `success` for the share of good events or `failure` for the share of bad events.
+Without `rawType`, Dash0 reads the value as a success ratio.
+The `counter` field has no effect on `raw`.
+With `Timeslices` budgeting, the query can read ranges of at most `1m`, so this example with `[5m]` is valid only with `Occurrences`:
+
+```yaml
+ratioMetric:
+  rawType: success
+  raw:
+    metricSource:
+      type: Prometheus
+      spec:
+        query: 'sum(increase({otel_metric_name="dash0.spans",service_name="checkout",otel_span_kind="SERVER",otel_span_status_code!="ERROR"}[5m])) / sum(increase({otel_metric_name="dash0.spans",service_name="checkout",otel_span_kind="SERVER"}[5m]))'
+```
 
 **A `thresholdMetric` judges each minute against a limit.**
 Its query returns a value for each minute, such as the p99 latency or the percentage of failed requests.
@@ -2628,8 +2654,9 @@ The objective sets the limit with these fields:
 - `op` is `lt`, `lte`, `gt`, or `gte`, and is required.
 - `value` is the limit, in the unit the query returns, and is required.
   For a latency in seconds, `0.5` means 500 ms.
-- `timeSliceWindow` and `timeSliceTarget` are optional, and must be `1m` and `1` when set.
+- `timeSliceWindow` and `timeSliceTarget` are optional with `Timeslices` budgeting, and must be `1m` and `1` when set.
   Each time slice is one minute, and the value of the whole minute must be within the limit.
+  Leave both out with `Occurrences` budgeting.
 
 Dash0 evaluates the query once a minute, so the query must:
 
@@ -2640,6 +2667,22 @@ Dash0 evaluates the query once a minute, so the query must:
 In a subquery, functions such as `rate` and `increase` need at least two samples, so use a step of at most half the range, such as `[1m:30s]`.
 A query that breaks one of these rules is rejected with a 400 that names the rule.
 See the [SLO YAML example](#asset-yaml-formats) with a threshold SLI for a complete document.
+
+**A `ratioMetric` with `Timeslices` budgeting judges each minute by its share of good events.**
+A minute is good when its share of good events is at least the objective's `timeSliceTarget`, and `target` or `targetPercent` sets the share of good minutes the SLO promises.
+`timeSliceTarget` is required, and must be greater than 0 and at most 1.
+`timeSliceWindow` is optional, and must be `1m` when set.
+A minute without events is neither good nor bad, and is not counted.
+
+```yaml
+objectives:
+  - displayName: 99% good minutes
+    timeSliceTarget: 0.95 # a minute is good when at least 95% of its events are good
+    target: 0.99          # 99% of the minutes must be good
+```
+
+With `counter: true`, the queries are plain vector selectors, as with `Occurrences`.
+With `counter: false`, and always with `raw`, each query follows the rules of a `thresholdMetric` query, so it reads ranges of at most `1m`.
 
 **`spec.service` packs the service namespace and name into one string.**
 The API splits on the first `/`, so `payments/eu` links the SLO to the service named `eu` in the namespace `payments`, and a value with no slash is just a service name.
@@ -2678,8 +2721,8 @@ The [Dash0 operator](https://github.com/dash0hq/dash0-operator) defines an `open
 Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inline `indicator` with a `ratioMetric` or a `thresholdMetric`, and `objectives`, and it deliberately omits `alertPolicies` and `indicatorRef`.
 So one document body can be applied through the CLI, the Terraform provider, or `kubectl apply`.
 
-Operator [0.156.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.156.0) added the CRD, which accepts only a `ratioMetric` SLO with `Occurrences` budgeting.
-From operator [0.166.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.166.0), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting, so `kubectl apply` works for both kinds of SLO.
+The CRD can support less than the API, depending on the operator version.
+See the [operator documentation](https://github.com/dash0hq/dash0-operator/blob/main/helm-chart/dash0-operator/docs/managing-dash0-resources.md) for what it accepts.
 
 ### Eval documents (experimental)
 
