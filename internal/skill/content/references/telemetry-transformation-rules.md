@@ -38,7 +38,7 @@ Human output defaults to `table`; agent mode defaults to `json`.
 _For the exact, always-current flag list, run `dash0 --agent-mode telemetry-transformation-rules --help`._
 
 `list` supports `table`, `wide`, `csv`, `json`, and `yaml`.
-Table output has `NAME`, `ID`, `SIGNAL`, and `ENABLED` columns; `wide` and CSV add `DATASET` and `ORIGIN`.
+Table output has `NAME`, `ID`, `SIGNAL`, and `ENABLED` columns; `wide` and CSV add `DATASET`, `ORIGIN`, and `LABELS`.
 It deliberately omits stored `spec.examples`, including in JSON and YAML, so it is not a safe complete backup.
 Single-rule `get -o yaml` or `get -o json` returns the full rule with its examples.
 Do not feed a list export into a replacement unless deleting all stored examples is intentional.
@@ -102,6 +102,36 @@ Each `spec.examples` entry has a `name` and an `otlp` object containing an OTLP/
 These objects can contain arbitrary nested OTLP objects and arrays, including resource and scope data.
 There may be at most 10 examples, each at most 64 KiB of compact JSON, with at least 1 telemetry item.
 Examples are stored configuration, not telemetry subject to telemetry retention; use synthetic data without secrets or personal information.
+
+### Rule labels
+
+A spam filter, sampling rule, signal-to-metrics rule, time series aggregation, or telemetry transformation rule can carry labels in `spec.labels`:
+
+```yaml
+spec:
+  labels:
+    - cluster:prod-1
+    - shared
+```
+
+A label is a plain string, and `key:value` is only a convention.
+A rule has at most 32 labels, and each label may appear only once.
+A label has 1 to 128 letters, digits, or the characters `.`, `_`, `:`, `/`, `=`, and `-`, and it starts and ends with a letter or digit.
+Labels are case-sensitive.
+
+An edge collector with a rule selection runs only the spam filters, signal-to-metrics rules, and telemetry transformation rules whose labels match the selection, plus the rules without labels unless the selection excludes them.
+On sampling rules and time series aggregations, labels only help you organize the rules.
+
+The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`csv` always shows every label, while `wide` cuts a long list of labels to the width of the column.
+`--label` lists only the rules that carry a label; repeat it to require several labels.
+The CLI applies this filter before `--limit`:
+
+```bash
+dash0 sampling-rules list --label cluster:prod-1 --label shared
+```
+
+A create, update, or apply replaces the whole rule, so a document without `spec.labels` removes the labels from the rule.
 
 Telemetry transformation rule (dataset-scoped, disabled synthetic logs example):
 

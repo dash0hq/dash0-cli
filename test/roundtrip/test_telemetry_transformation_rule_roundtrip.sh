@@ -118,6 +118,13 @@ echo "$DEFAULT_JSON" | jq -e --arg origin "$ORIGIN" '
   [.[] | select(.metadata.labels["dash0.com/origin"] == $origin)] | length == 0
 ' > /dev/null
 
+echo "--- The rule keeps its labels and --label finds it ---"
+LABELED=$("$DASH0" telemetry-transformation-rules list --all --dataset "$DATASET" --label roundtrip:dash0-cli --label shared -o json | jq -c --arg v "$ORIGIN" '[.[] | select(.metadata.labels["dash0.com/origin"] == $v) | .spec.labels]')
+if [ "$LABELED" != '[["roundtrip:dash0-cli","shared"]]' ]; then
+  echo "FAIL: expected the labeled rule once with both labels, got: $LABELED"
+  exit 1
+fi
+
 echo "--- Step 5: Create with the same origin updates the rule instead of duplicating it ---"
 CHANGED_FILE="${TMPDIR}/changed.yaml"
 yq '.spec.priority = 400' "$YAML_FILE" > "$CHANGED_FILE"

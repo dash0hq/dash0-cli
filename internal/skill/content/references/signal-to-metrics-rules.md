@@ -33,11 +33,13 @@ An origin is unique across the organization, so `get` finds a rule whatever `--d
 
 _For the exact, always-current flag list, run `dash0 --agent-mode <command> --help`._
 
+`--label` filters by [rule label](#rule-labels), in the CLI instead of the API, also before the limit.
+
 Write the value of `--enabled` with `=`, as in `--enabled=false`.
 `--enabled false` fails with an error, because a boolean flag does not take the next argument as its value.
 
 The `table` format shows `NAME`, `ID`, `SIGNAL`, `METRIC`, and `ENABLED`.
-The `wide` and `csv` formats add `DATASET` and `ORIGIN`.
+The `wide` and `csv` formats add `DATASET`, `ORIGIN`, and [`LABELS`](#rule-labels).
 
 List the disabled rules for spans:
 
@@ -75,6 +77,36 @@ Test the definition of an existing rule (the `get | test` pipeline is a single c
 ```bash
 dash0 s2m get <origin-or-id> -o yaml | dash0 s2m test -f -
 ```
+
+### Rule labels
+
+A spam filter, sampling rule, signal-to-metrics rule, time series aggregation, or telemetry transformation rule can carry labels in `spec.labels`:
+
+```yaml
+spec:
+  labels:
+    - cluster:prod-1
+    - shared
+```
+
+A label is a plain string, and `key:value` is only a convention.
+A rule has at most 32 labels, and each label may appear only once.
+A label has 1 to 128 letters, digits, or the characters `.`, `_`, `:`, `/`, `=`, and `-`, and it starts and ends with a letter or digit.
+Labels are case-sensitive.
+
+An edge collector with a rule selection runs only the spam filters, signal-to-metrics rules, and telemetry transformation rules whose labels match the selection, plus the rules without labels unless the selection excludes them.
+On sampling rules and time series aggregations, labels only help you organize the rules.
+
+The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`csv` always shows every label, while `wide` cuts a long list of labels to the width of the column.
+`--label` lists only the rules that carry a label; repeat it to require several labels.
+The CLI applies this filter before `--limit`:
+
+```bash
+dash0 sampling-rules list --label cluster:prod-1 --label shared
+```
+
+A create, update, or apply replaces the whole rule, so a document without `spec.labels` removes the labels from the rule.
 
 Signal-to-metrics rule (dataset-scoped):
 

@@ -4,6 +4,9 @@ metadata:
   labels:
     dash0.com/origin: roundtrip-sampling
 spec:
+  labels:
+    - roundtrip:dash0-cli
+    - shared
   display:
     name: roundtrip-sampling
   # Disabled, so the rule never turns sampling on for the dataset and a leaked

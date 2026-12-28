@@ -29,7 +29,11 @@
         },
         "sample": {
           "interval": "5m"
-        }
+        },
+        "labels": [
+          "cluster:prod-1",
+          "shared"
+        ]
       }
     },
     {

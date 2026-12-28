@@ -262,7 +262,8 @@ func TestListTimeSeriesAggregations_CSVFormat(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	assert.Contains(t, output, "name,id,interval,enabled,dataset,origin")
+	assert.Contains(t, output, "name,id,interval,enabled,dataset,origin,labels")
+	assert.Contains(t, output, `,"cluster:prod-1, shared"`)
 }
 
 func TestListTimeSeriesAggregations_Empty(t *testing.T) {

@@ -46,7 +46,11 @@
               "value": "service.name"
             }
           ]
-        }
+        },
+        "labels": [
+          "cluster:prod-1",
+          "shared"
+        ]
       }
     },
     {

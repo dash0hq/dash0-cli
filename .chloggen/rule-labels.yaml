@@ -1,0 +1,8 @@
+change_type: enhancement
+component: sampling-rules, signal-to-metrics-rules, spam-filters, telemetry-transformation-rules, time-series-aggregations
+note: "See the labels of SignalControl rules in `list -o wide` and `-o csv`, and list only the rules that carry a label with `--label`"
+issues: [512]
+subtext: |
+  Rules carry labels in `spec.labels`. Repeat `--label` to list only the rules that carry all of them.
+  The CLI applies the filter before `--limit`.
+change_logs: []

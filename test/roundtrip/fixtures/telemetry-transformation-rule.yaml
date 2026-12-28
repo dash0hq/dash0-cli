@@ -4,6 +4,9 @@ metadata:
   labels:
     dash0.com/origin: roundtrip-synthetic-log-transformation
 spec:
+  labels:
+    - roundtrip:dash0-cli
+    - shared
   enabled: false
   display:
     name: Roundtrip synthetic log transformation

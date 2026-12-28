@@ -42,13 +42,13 @@ Sampling rule "Keep checkout errors" created (id: 4b7e2d91-3c5a-4f08-9e61-2a8d7c
 To try a rule without turning sampling on, create it with `enabled: false`.
 
 `list` summarizes each rule's conditions in the `CONDITIONS` column and shows OTTL expressions as `ottl`; use `-o yaml` for the full definitions.
-The `wide` and `csv` formats add `RATE LIMIT`, `DATASET`, and `ORIGIN`:
+The `wide` and `csv` formats add `RATE LIMIT`, `DATASET`, `ORIGIN`, and [`LABELS`](#rule-labels):
 
 ```bash
 $ dash0 sampling-rules list -o wide
-NAME                                      ID                                    ENABLED   CONDITIONS                                RATE LIMIT  DATASET          ORIGIN
-Keep checkout errors                      4b7e2d91-3c5a-4f08-9e61-2a8d7c4f1b35  true      and(ottl, error)                          100         default          dash0-cli_checkout-errors
-Baseline                                  9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24  false     probabilistic 0.05                                    default          api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24
+NAME                                      ID                                    ENABLED   CONDITIONS                                RATE LIMIT  DATASET          LABELS                          ORIGIN
+Keep checkout errors                      4b7e2d91-3c5a-4f08-9e61-2a8d7c4f1b35  true      and(ottl, error)                          100         default          cluster:prod-1, shared          dash0-cli_checkout-errors
+Baseline                                  9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24  false     probabilistic 0.05                                    default                                          api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24
 ```
 
 The CLI checks each rule before any API call, also with `--dry-run`:
@@ -66,6 +66,36 @@ A delete is permanent: applying the same document again creates a new rule with 
 Deleting a rule drops the traces that only that rule kept.
 Deleting the last enabled rule of a dataset turns sampling off, and Dash0 keeps every trace again.
 In agent mode (`--agent-mode` or `DASH0_AGENT_MODE=1`), `sampling-rules delete` therefore requires an explicit `--force` and otherwise refuses with an error, as `datasets delete` does.
+
+### Rule labels
+
+A spam filter, sampling rule, signal-to-metrics rule, time series aggregation, or telemetry transformation rule can carry labels in `spec.labels`:
+
+```yaml
+spec:
+  labels:
+    - cluster:prod-1
+    - shared
+```
+
+A label is a plain string, and `key:value` is only a convention.
+A rule has at most 32 labels, and each label may appear only once.
+A label has 1 to 128 letters, digits, or the characters `.`, `_`, `:`, `/`, `=`, and `-`, and it starts and ends with a letter or digit.
+Labels are case-sensitive.
+
+An edge collector with a rule selection runs only the spam filters, signal-to-metrics rules, and telemetry transformation rules whose labels match the selection, plus the rules without labels unless the selection excludes them.
+On sampling rules and time series aggregations, labels only help you organize the rules.
+
+The `wide` and `csv` formats of `list` show the labels in the `LABELS` column.
+`csv` always shows every label, while `wide` cuts a long list of labels to the width of the column.
+`--label` lists only the rules that carry a label; repeat it to require several labels.
+The CLI applies this filter before `--limit`:
+
+```bash
+dash0 sampling-rules list --label cluster:prod-1 --label shared
+```
+
+A create, update, or apply replaces the whole rule, so a document without `spec.labels` removes the labels from the rule.
 
 Sampling rule (dataset-scoped, requires the organization admin role):
 

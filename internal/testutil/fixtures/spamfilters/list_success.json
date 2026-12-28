@@ -15,13 +15,18 @@
         }
       },
       "spec": {
-        "contexts": ["log"],
+        "contexts": [
+          "log"
+        ],
         "filter": [
           {
             "key": "k8s.namespace.name",
             "operator": "is",
             "value": "kube-system"
           }
+        ],
+        "labels": [
+          "shared"
         ]
       }
     },
@@ -40,7 +45,9 @@
         }
       },
       "spec": {
-        "contexts": ["span"],
+        "contexts": [
+          "span"
+        ],
         "filter": [
           {
             "key": "otel.span.name",
@@ -72,6 +79,10 @@
             "operator": "is",
             "value": "DEBUG"
           }
+        ],
+        "labels": [
+          "cluster:prod-1",
+          "shared"
         ]
       }
     }

@@ -206,9 +206,9 @@ func TestListSamplingRules_CSVFormat(t *testing.T) {
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 3)
-	assert.Equal(t, "name,id,enabled,conditions,rate limit,dataset,origin", lines[0])
-	assert.Equal(t, `Keep checkout errors,`+testID+`,true,"and(ottl, error)",100,default,`+testOrigin, lines[1])
-	assert.Equal(t, "Baseline,9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24,false,probabilistic 0.05,,default,api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24", lines[2])
+	assert.Equal(t, "name,id,enabled,conditions,rate limit,dataset,origin,labels", lines[0])
+	assert.Equal(t, `Keep checkout errors,`+testID+`,true,"and(ottl, error)",100,default,`+testOrigin+`,"cluster:prod-1, shared"`, lines[1])
+	assert.Equal(t, "Baseline,9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24,false,probabilistic 0.05,,default,api-9a3c5e7f-1b2d-4c6e-8f0a-3b5d7f9e1c24,", lines[2])
 }
 
 func TestListSamplingRules_JSONFormat(t *testing.T) {
@@ -890,4 +890,17 @@ func TestSamplingRules_IsNotExperimental(t *testing.T) {
 
 	_, err = execute(t, "-X", "sampling-rules", "list", "--api-url", server.URL, "--auth-token", testAuthToken)
 	require.NoError(t, err, "-X is accepted and ignored")
+}
+
+func TestListSamplingRules_LabelFilterAppliesBeforeTheLimit(t *testing.T) {
+	testutil.SetupTestEnv(t)
+	server := testutil.NewMockServer(t, testutil.FixturesDir())
+	server.On(http.MethodGet, apiPath, testutil.MockResponse{StatusCode: http.StatusOK, BodyFile: fixtureListSuccess, Validator: testutil.RequireHeaders})
+
+	out, err := execute(t, "sampling-rules", "list", "--label", "cluster:prod-1", "--label", "shared", "--limit", "1", "--api-url", server.URL, "--auth-token", testAuthToken, "-o", "csv", "--skip-header")
+
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], "Keep checkout errors")
 }

@@ -4,6 +4,9 @@ metadata:
   labels:
     dash0.com/origin: roundtrip-s2m
 spec:
+  labels:
+    - roundtrip:dash0-cli
+    - shared
   display:
     name: roundtrip-s2m
   # Disabled, so a leaked rule produces no metric.

@@ -14,8 +14,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type listFlags struct {
+	asset.ListFlags
+	Labels []string
+}
+
 func newListCmd() *cobra.Command {
-	var flags asset.ListFlags
+	var flags listFlags
 
 	cmd := &cobra.Command{
 		Use:     "list",
@@ -41,12 +46,16 @@ func newListCmd() *cobra.Command {
 		},
 	}
 
-	asset.RegisterListFlags(cmd, &flags)
+	asset.RegisterListFlags(cmd, &flags.ListFlags)
+	asset.RegisterRuleLabelFlag(cmd, &flags.Labels)
 	return cmd
 }
 
-func runList(ctx context.Context, flags *asset.ListFlags) error {
+func runList(ctx context.Context, flags *listFlags) error {
 	if err := output.ValidateSkipHeader(flags.SkipHeader, flags.Output); err != nil {
+		return err
+	}
+	if err := asset.ValidateRuleLabels(flags.Labels); err != nil {
 		return err
 	}
 
@@ -61,6 +70,7 @@ func runList(ctx context.Context, flags *asset.ListFlags) error {
 		return client.HandleAPIError(err, client.ErrorContext{AssetType: assetType})
 	}
 
+	items = asset.FilterByRuleLabels(items, flags.Labels, ruleLabels)
 	if !flags.All && flags.Limit > 0 && len(items) > flags.Limit {
 		items = items[:flags.Limit]
 	}
@@ -115,10 +125,15 @@ func printTable(f *output.Formatter, items []*dash0api.TimeSeriesAggregationDefi
 			output.Column{Header: internal.HEADER_DATASET, Width: 15, Value: func(item interface{}) string {
 				return dash0api.GetTimeSeriesAggregationDataset(item.(*dash0api.TimeSeriesAggregationDefinition))
 			}},
-			output.Column{Header: internal.HEADER_ORIGIN, Width: 30, Value: func(item interface{}) string {
-				return origin(item.(*dash0api.TimeSeriesAggregationDefinition))
-			}},
 		)
+		columns = append(columns, asset.OriginAndLabelsColumns(format,
+			func(item interface{}) string {
+				return origin(item.(*dash0api.TimeSeriesAggregationDefinition))
+			},
+			func(item interface{}) *dash0api.RuleLabels {
+				return ruleLabels(item.(*dash0api.TimeSeriesAggregationDefinition))
+			},
+		)...)
 	}
 
 	if len(items) == 0 {
@@ -135,4 +150,8 @@ func printRows(f *output.Formatter, columns []output.Column, items []*dash0api.T
 		return f.PrintCSV(columns, data)
 	}
 	return f.PrintTable(columns, data)
+}
+
+func ruleLabels(rule *dash0api.TimeSeriesAggregationDefinition) *dash0api.RuleLabels {
+	return rule.Spec.Labels
 }
