@@ -1,0 +1,8 @@
+change_type: enhancement
+component: slos
+note: "The SLO reference and the `slos` topic of `dash0 skill show` now say that `ratioMetric` and `thresholdMetric` SLOs each work with both `Occurrences` and `Timeslices` budgeting, and list the rules of each combination"
+issues: [515]
+subtext: |
+  Before, the reference said that the API rejects a `ratioMetric` with `Timeslices` and a `thresholdMetric` with `Occurrences`.
+  To apply these two combinations with `kubectl apply`, use Dash0 operator 0.167.0 or later.
+change_logs: []
