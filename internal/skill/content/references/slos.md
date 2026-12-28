@@ -65,6 +65,7 @@ For a `ratioMetric` with `counter: true`, the default, each `metricSource.spec.q
 It has no function calls and no aggregations, so no `rate()` and no `sum()`, because Dash0 applies the counter and windowing math itself.
 With `counter: false`, each query can be any PromQL expression that returns an instant vector, and Dash0 only sums the series it returns.
 With `Occurrences` budgeting, that expression returns the event count of a 5-minute window, such as `histogram_count(increase(...[5m]))`.
+With `Timeslices` budgeting, it can read ranges of at most `1m`, such as `histogram_count(increase(...[1m]))`.
 A `thresholdMetric` query is a full PromQL expression that returns one value per minute, with the rules below.
 
 **A `ratioMetric` takes `good` and `total`, `bad` and `total`, or a single `raw` query.**
@@ -73,7 +74,8 @@ The query can be any PromQL expression that returns an instant vector.
 Make sure it returns exactly one series, because the API does not check this, and the sum of several ratios can exceed `1`.
 `rawType` says what the ratio means, which is `success` for the share of good events or `failure` for the share of bad events.
 Without `rawType`, Dash0 reads the value as a success ratio.
-The `counter` field has no effect on `raw`:
+The `counter` field has no effect on `raw`.
+With `Timeslices` budgeting, the query can read ranges of at most `1m`, so this example with `[5m]` is valid only with `Occurrences`:
 
 ```yaml
 ratioMetric:
@@ -117,6 +119,13 @@ A minute is good when its share of good events is at least the objective's `time
 `timeSliceWindow` is optional, and must be `1m` when set.
 A minute without events is neither good nor bad, and is not counted.
 
+```yaml
+objectives:
+  - displayName: 99% good minutes
+    timeSliceTarget: 0.95 # a minute is good when at least 95% of its events are good
+    target: 0.99          # 99% of the minutes must be good
+```
+
 With `counter: true`, the queries are plain vector selectors, as with `Occurrences`.
 With `counter: false`, and always with `raw`, each query follows the rules of a `thresholdMetric` query, so it reads ranges of at most `1m`.
 
@@ -157,9 +166,8 @@ The [Dash0 operator](https://github.com/dash0hq/dash0-operator) defines an `open
 Its spec has `description`, `service`, `budgetingMethod`, `timeWindow`, an inline `indicator` with a `ratioMetric` or a `thresholdMetric`, and `objectives`, and it deliberately omits `alertPolicies` and `indicatorRef`.
 So one document body can be applied through the CLI, the Terraform provider, or `kubectl apply`.
 
-Operator [0.156.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.156.0) added the CRD, which accepts only a `ratioMetric` SLO with `Occurrences` budgeting.
-From operator [0.166.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.166.0), the CRD also accepts a `thresholdMetric` SLO with `Timeslices` budgeting.
-From operator [0.167.0](https://github.com/dash0hq/dash0-operator/releases/tag/0.167.0), the CRD accepts both indicators with both budgeting methods.
+The CRD can support less than the API, depending on the operator version.
+See the [operator documentation](https://github.com/dash0hq/dash0-operator/blob/main/helm-chart/dash0-operator/docs/managing-dash0-resources.md) for what it accepts.
 
 SLO (Dash0's OpenSLO v1 dialect — see the "SLO documents and OpenSLO v1 compatibility" section below for how it differs from upstream OpenSLO v1).
 SLO IDs are server-assigned, so `dash0.com/origin` is the label to pin in version control:
