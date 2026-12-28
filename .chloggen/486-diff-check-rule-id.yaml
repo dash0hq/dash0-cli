@@ -1,0 +1,9 @@
+change_type: bug_fix
+
+component: diff
+
+note: "Fixed `dash0 diff` reporting a spurious `+id` change and exiting 1 on unedited exported check rules."
+
+issues: [486]
+
+change_logs: [user]
